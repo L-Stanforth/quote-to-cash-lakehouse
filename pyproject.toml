@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 q2c-generate = "q2c.generator.cli:main"
+q2c-backfill = "q2c.orchestration.backfill:main"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
