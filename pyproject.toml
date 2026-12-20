@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [
     { name = "L-Stanforth" }
 ]
-# Pinned to 3.12 so dbt and Dagster (added later) stay within their supported range.
+# Pinned to 3.12 so dbt and Dagster stay within their supported range.
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "dagster>=1.13.35",
