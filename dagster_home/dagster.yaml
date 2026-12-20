@@ -1,0 +1,11 @@
+# Dagster instance config. Point DAGSTER_HOME at this folder (see .env.example).
+#
+# DuckDB allows one writer process at a time. Every asset that writes to bronze or the
+# warehouse is in the `duckdb_warehouse` pool, so a limit of 1 stops a scheduled run and a
+# manual backfill from fighting over the database file.
+concurrency:
+  pools:
+    default_limit: 1
+
+telemetry:
+  enabled: false

@@ -65,6 +65,46 @@ The gold layer is a star schema in the `marts` schema. Its shape, and why it is 
 - **Unknown members.** Each dimension has a row with key `-1`, and facts point there when a lookup fails. Facts never hold a NULL key, and the `relationships` tests check every key against its dimension.
 - **Snapshot replay.** A dbt snapshot only sees the data as it is on the day it runs, so a single build cannot capture history ([ADR 0002](decisions/0002-snapshot-per-day-scd2.md)). `q2c-backfill` therefore builds the snapshot inputs with `as_of_date` set to each day in turn, takes that day's snapshot, and then runs one full `dbt build` as at the last day. Two reconciliation tests rebuild the history straight from staging and compare it with the snapshots, so a broken replay fails the build. A plain `dbt build` on an empty warehouse therefore fails those two tests, by design.
 
+## Orchestration (Dagster)
+
+Dagster runs the pipeline. The decision and its trade-offs are in [ADR 0010](decisions/0010-dagster-orchestration.md). The code is in `src/q2c/orchestration/`.
+
+```mermaid
+flowchart LR
+    subgraph bronze[bronze group]
+        G[bronze_generator<br/>10 table assets]
+    end
+    subgraph staging[staging group]
+        S[stg_* views]
+    end
+    subgraph intermediate[intermediate group]
+        I[int_* models]
+        C[int_*__current views]
+    end
+    subgraph snapshots[snapshots group]
+        P[snp_cpq__product<br/>snp_cpq__price_list_item]
+    end
+    subgraph marts[marts group]
+        M[dim_* and fct_* tables]
+    end
+    G --> S
+    S --> I
+    S --> C
+    C --> P
+    I --> M
+    P --> M
+    S --> M
+```
+
+- **Software-defined assets.** Each table, file and dbt model is an asset, so Dagster knows what each one depends on and what is stale. The bronze tables use the same keys as the dbt sources (`["crm", "account"]`), so one lineage graph runs from the generator to the marts. dbt tests become asset checks, so a failing test shows against the asset it belongs to.
+- **Daily partitions map to `as_of_date`.** A partition is one day. Building partition `D` sets `as_of_date` to `D`, which is the same replay as in [ADR 0002](decisions/0002-snapshot-per-day-scd2.md).
+- **Single-run backfill.** Both asset definitions use `BackfillPolicy.single_run()`. A range of days is one Dagster run, not one run per day.
+- **Replay, then the final build.** For a range, the generator writes every day in the range. The warehouse asset then takes the snapshots for all but the last day in a separate process (`q2c-backfill --skip-final-build`), so DuckDB is closed before the dagster-dbt build opens it. The build then runs as at the last day, with every model and test reporting back to Dagster.
+- **One writer.** Every asset that writes to bronze or the warehouse is in the `duckdb_warehouse` pool, and `dagster_home/dagster.yaml` limits that pool to one. A scheduled run and a manual backfill cannot write at the same time.
+- **Schedule.** `daily_pipeline_schedule` runs at 02:00 UTC for the previous day's partition. It ships switched off, because snapshots must be taken in date order.
+- **Ordering guard.** Before building, the dbt asset checks that the previous day's partition has already been processed. If it hasn't, the run fails with a message naming the missing day, rather than leaving a permanent hole in the SCD2 history. Backfilling the gap as one range fixes it ([ADR 0010](decisions/0010-dagster-orchestration.md)).
+- **Failure behaviour.** If a snapshot replay fails, the run stops before the final build. Rerunning is safe, because snapshot replay only records versions that are new. If a dbt test fails in the final build, the tables built before it stay in place until the next successful run, and Dagster marks the check as failed.
+
 ## Generator
 
 The generator is the bronze source, and it has three main parts:

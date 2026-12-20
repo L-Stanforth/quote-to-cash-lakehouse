@@ -4,7 +4,7 @@ An end-to-end data engineering project that models the quote-to-cash process: fr
 
 Synthetic CRM and CPQ data lands as raw Parquet (**bronze**), is cleaned and conformed with dbt (**silver**), and is published as a **star schema** with **SCD Type 2** history (**gold**). The pipeline is orchestrated with Dagster, tested in CI, and served to a Streamlit dashboard.
 
-> **Status:** milestone 4 (SCD2 snapshots and gold star schema) complete. See [Roadmap](#roadmap).
+> **Status:** milestone 5 (Dagster orchestration with a daily schedule) complete. See [Roadmap](#roadmap).
 
 ## Architecture
 
@@ -64,13 +64,35 @@ The warehouse is a dbt project in `transform/`. It reads the bronze Parquet in p
 uv run q2c-backfill --start 2025-01-01 --end 2025-12-31 --fresh
 ```
 
-Use `q2c-backfill`, not a plain `dbt build`. A dbt snapshot only records the data as it is on the day it runs ([ADR 0002](docs/decisions/0002-snapshot-per-day-scd2.md)). So the backfill replays each day in turn, takes that day's snapshot, and then runs one full build and all the tests as at the last day. `--fresh` deletes the warehouse first, so the snapshots start empty. The full year takes about four minutes. The design is in [ADR 0009](docs/decisions/0009-gold-star-schema.md).
+`q2c-backfill` is the lightweight path: no UI, no Dagster, and it's what CI uses. Use it, not a plain `dbt build`. A dbt snapshot only records the data as it is on the day it runs ([ADR 0002](docs/decisions/0002-snapshot-per-day-scd2.md)). So the backfill replays each day in turn, takes that day's snapshot, and then runs one full build and all the tests as at the last day. `--fresh` deletes the warehouse first, so the snapshots start empty. The full year takes about four minutes. The design is in [ADR 0009](docs/decisions/0009-gold-star-schema.md).
 
 A plain `dbt build` on an empty warehouse fails the two snapshot reconciliation tests, because there is no daily history yet. That is expected.
 
 > **Gotcha:** `--skip-final-build` only takes the daily snapshots. The staging views are then left as at the last replayed day, so the marts won't match the current data. Run the backfill again without the flag, or run `uv run dbt build --project-dir transform --profiles-dir transform`, before you query.
 
 Any number of days builds: tables with nothing new that day get a schema-only file, so every source always has its columns. Quotes only start on 16 January 2025, so use at least 30 days if you want the quote models to have rows.
+
+### Run the pipeline with Dagster
+
+Dagster runs the same pipeline as software-defined assets, with one partition per day, and a UI to watch each run and check.
+
+```bash
+export DAGSTER_HOME="$PWD/dagster_home"
+uv run dagster dev
+```
+
+Open the UI at `http://localhost:3000`. To backfill the history, use the partition backfill in the UI, or run it from the terminal as one run:
+
+```bash
+DAGSTER_HOME="$PWD/dagster_home" uv run dagster asset materialize \
+  -m q2c.orchestration.definitions --select '*' --partition-range 2025-01-01...2025-12-31
+```
+
+That takes about seven minutes. It generates the bronze data, replays the snapshots one day at a time, and then runs the full build. Each dbt test shows up in Dagster as an asset check.
+
+The daily schedule (`daily_pipeline_schedule`, 02:00 UTC) ships switched off. Turn it on in the UI only after the history is backfilled. Snapshots must be taken in date order, so the pipeline enforces it: if a night is missed or fails, the next run refuses to start and names the missing day. Backfill the gap as one range and it catches up.
+
+DuckDB allows one writer at a time. Every asset that writes to bronze or the warehouse is in the `duckdb_warehouse` pool, and `dagster_home/dagster.yaml` limits that pool to one run at a time. So a scheduled run and a manual backfill can't write to the database at once.
 
 ## Data quality
 
@@ -163,9 +185,10 @@ uv run ruff format --check .
 uv run pytest
 uv run sqlfluff lint transform/models transform/tests transform/snapshots
 uv run q2c-backfill --start 2025-01-01 --end 2025-01-30 --fresh
+DAGSTER_HOME="$PWD/dagster_home" uv run dagster definitions validate -m q2c.orchestration.definitions
 ```
 
-CI runs the same steps on every push and pull request, after generating a 30-day dataset.
+CI runs the same steps on every push and pull request, after generating a 30-day dataset. The pytest suite includes a short end-to-end Dagster run, which uses its own temporary folders.
 
 ## Repository layout
 
@@ -185,7 +208,7 @@ docs/                   architecture, data dictionary, ADRs
 2. ~~Data generator (full history, incremental, dirty mode)~~
 3. ~~dbt staging and intermediate models~~
 4. ~~SCD2 snapshots and gold star schema~~
-5. Dagster end-to-end pipeline with a daily schedule
+5. ~~Dagster end-to-end pipeline with a daily schedule~~
 6. Streamlit dashboard
 7. Documentation polish
 8. Stretch: Azure deployment with Terraform/Bicep

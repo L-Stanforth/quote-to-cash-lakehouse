@@ -9,6 +9,8 @@ authors = [
 # Pinned to 3.12 so dbt and Dagster (added later) stay within their supported range.
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "dagster>=1.13.35",
+    "dagster-dbt>=0.29.35",
     "dbt-core>=1.12.8",
     "dbt-duckdb>=1.12.0",
     "duckdb>=2.0.1",
@@ -27,10 +29,14 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "dagster-webserver>=1.13.35",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
     "sqlfluff>=4.6.1",
 ]
+
+[tool.dagster]
+module_name = "q2c.orchestration.definitions"
 
 [tool.ruff]
 line-length = 100

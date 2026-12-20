@@ -19,11 +19,17 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
+      # Before pytest: importing the Dagster code location parses the dbt project, which needs
+      # the dbt packages on a clean checkout.
+      - name: dbt deps
+        run: uv run dbt deps --project-dir transform --profiles-dir transform
+
       - name: Lint (ruff)
         run: |
           uv run ruff check .
           uv run ruff format --check .
 
+      # Includes the Dagster end-to-end test, which uses its own temporary DAGSTER_HOME and paths.
       - name: Unit tests
         run: uv run pytest
 
@@ -37,11 +43,15 @@ jobs:
       - name: SQL lint (sqlfluff)
         run: uv run sqlfluff lint transform/models transform/tests transform/snapshots
 
-      - name: dbt deps
-        run: uv run dbt deps --project-dir transform --profiles-dir transform
-
       # A plain dbt build on an empty warehouse fails the reconciliation tests by design, because
       # the snapshots have no daily history yet. The backfill takes a snapshot for each day, then
       # runs the full build and tests as at the last day.
       - name: Backfill snapshots and build
         run: uv run q2c-backfill --start 2025-01-01 --end 2025-01-30 --fresh
+
+      # Loads every asset, check and schedule the way `dagster dev` would, without running them.
+      # It uses the repo's dagster_home, so the pool limit in dagster.yaml is the one tested.
+      - name: Validate Dagster definitions
+        env:
+          DAGSTER_HOME: ${{ github.workspace }}/dagster_home
+        run: uv run dagster definitions validate -m q2c.orchestration.definitions
