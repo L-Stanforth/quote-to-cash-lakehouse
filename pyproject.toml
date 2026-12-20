@@ -1,0 +1,43 @@
+[project]
+name = "q2c"
+version = "0.1.0"
+description = "Quote-to-cash lakehouse: synthetic CRM/CPQ data through bronze, silver and gold layers into an SCD2 star schema."
+readme = "README.md"
+authors = [
+    { name = "L-Stanforth" }
+]
+# Pinned to 3.12 so dbt and Dagster (added later) stay within their supported range.
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "duckdb>=2.0.1",
+    "faker>=40.83.0",
+    "polars>=2.2.0",
+    "pyarrow>=26.0.1",
+]
+
+[project.scripts]
+q2c-generate = "q2c.generator.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "sqlfluff>=4.6.1",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["transform/target", "transform/dbt_packages"]
+
+[tool.ruff.lint]
+# E/F: pycodestyle + pyflakes, I: isort, B: bugbear, UP: pyupgrade, SIM: simplify
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

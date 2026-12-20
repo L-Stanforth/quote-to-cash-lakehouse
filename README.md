@@ -1,0 +1,77 @@
+# Quote-to-Cash Lakehouse
+
+An end-to-end data engineering project that models the quote-to-cash process: from CRM opportunities through CPQ quotes, discounts and approvals to won deals.
+
+Synthetic CRM and CPQ data lands as raw Parquet (**bronze**), is cleaned and conformed with dbt (**silver**), and is published as a **star schema** with **SCD Type 2** history (**gold**). The pipeline is orchestrated with Dagster, tested in CI, and served to a Streamlit dashboard.
+
+> **Status:** milestone 1 (scaffold). See [Roadmap](#roadmap).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    G[Synthetic generator<br/>Faker + Polars] -->|Parquet| B[(Bronze<br/>data/bronze)]
+    B -->|dbt staging| S[(Silver<br/>stg_ / int_)]
+    S -->|dbt snapshots + marts| Gd[(Gold<br/>star schema)]
+    Gd --> D[Streamlit dashboard]
+    O[Dagster] -.orchestrates.-> G
+    O -.orchestrates.-> S
+    O -.orchestrates.-> Gd
+```
+
+More detail in [docs/architecture.md](docs/architecture.md). Design decisions are recorded in [docs/decisions/](docs/decisions/).
+
+## Tech stack
+
+| Concern | Tool |
+|---|---|
+| Language / packaging | Python 3.12, uv |
+| Synthetic data | Faker, Polars, PyArrow |
+| Warehouse | DuckDB |
+| Transformation | dbt-core + dbt-duckdb |
+| Orchestration | Dagster (software-defined assets) |
+| Dashboard | Streamlit |
+| Quality | pytest, ruff, sqlfluff, GitHub Actions |
+
+## Getting started
+
+Prerequisites: [uv](https://docs.astral.sh/uv/) (`brew install uv`). uv installs Python 3.12 for you.
+
+```bash
+uv sync
+cp .env.example .env
+uv run q2c-generate --start 2025-01-01 --days 30 --seed 42
+```
+
+## Running the checks
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run pytest
+```
+
+## Repository layout
+
+```
+src/q2c/generator/      synthetic data generator
+src/q2c/ingest/         bronze layer helpers
+src/q2c/orchestration/  Dagster definitions
+transform/              dbt project
+dashboard/              Streamlit app
+tests/                  pytest suite
+docs/                   architecture, data dictionary, ADRs
+```
+
+## Roadmap
+
+1. ~~Repo scaffold, uv project, lint/test/CI skeleton~~
+2. Data generator (full history, incremental, dirty mode)
+3. dbt staging and intermediate models
+4. SCD2 snapshots and gold star schema
+5. Dagster end-to-end pipeline with a daily schedule
+6. Streamlit dashboard
+7. Documentation polish
+8. Stretch: Azure deployment with Terraform/Bicep
+
+All data in this project is synthetic.
