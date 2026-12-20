@@ -7,12 +7,25 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 from datetime import date
 from pathlib import Path
 
 from q2c.generator.runner import generate
 
 logger = logging.getLogger(__name__)
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def default_output() -> Path:
+    """Bronze root when ``--output`` isn't given: env ``Q2C_BRONZE_PATH``, else data/bronze.
+
+    A relative value is resolved from the repo root, the same as dbt and ``q2c-backfill``
+    do, so the generator writes where the rest of the pipeline reads, from any folder.
+    """
+    path = Path(os.environ.get("Q2C_BRONZE_PATH", "data/bronze")).expanduser()
+    return path if path.is_absolute() else _REPO_ROOT / path
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,7 +40,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--days", type=int, default=1, help="Number of daily batches.")
     parser.add_argument("--seed", type=int, default=42, help="Base random seed.")
     parser.add_argument(
-        "--output", type=Path, default=Path("data/bronze"), help="Bronze root folder."
+        "--output",
+        type=Path,
+        default=None,
+        help="Bronze root folder (default: $Q2C_BRONZE_PATH, else data/bronze in the repo).",
     )
     parser.add_argument("--dirty", action="store_true", help="Inject known data-quality issues.")
     parser.add_argument(
@@ -51,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
             start=args.start,
             days=args.days,
             seed=args.seed,
-            output=args.output,
+            output=args.output or default_output(),
             dirty=args.dirty,
             write_from=args.write_from,
         )
