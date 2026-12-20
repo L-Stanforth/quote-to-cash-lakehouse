@@ -32,3 +32,9 @@ The two sources keep their own conventions on purpose:
 - Contract breaks fail fast at write time, in a unit test, rather than in the warehouse.
 - Staging models (`stg_crm__*`, `stg_cpq__*`) own renaming to snake_case, casting strings to timestamps, and casting money to `DECIMAL`. That's exactly the silver layer's job in a medallion architecture.
 - Changing a source schema means changing one Python module, plus the dbt source YAML that mirrors it.
+
+## Addendum (20/12/2026): empty days write a schema-only file
+
+The writer first skipped empty batches, so a table had no files until its first row existed. CPQ quotes don't start until mid-January, so a dbt build on the first fortnight failed: `read_parquet` on a glob with no matches is an error, not an empty table. That would also have broken the first daily Dagster partitions.
+
+The writer now writes a zero-row Parquet file with the full contract schema for every table, every day. It's the equivalent of an empty nightly extract: proof the load ran and found nothing new. Readers always see the right columns, and the bronze file count is predictable (10 tables × days). The cost is a few thousand tiny files a year, which DuckDB reads without trouble. At real scale I'd compact them.

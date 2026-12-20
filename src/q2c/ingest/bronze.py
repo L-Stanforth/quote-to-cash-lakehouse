@@ -81,11 +81,14 @@ def write_partition(
     table: str,
     load_date: date,
     seed: int,
-) -> Path | None:
+) -> Path:
     """Write one table's rows for one load date, replacing any existing partition.
 
-    Adds the ``_loaded_at`` and ``_batch_id`` metadata columns. Returns the file
-    written, or ``None`` if the batch was empty (empty days produce no partition).
+    Adds the ``_loaded_at`` and ``_batch_id`` metadata columns and returns the file
+    written. An empty batch still writes a zero-row file carrying the full schema.
+    Like an empty nightly extract, it says "I ran, nothing changed", and it means
+    readers globbing a table always find at least one file with the right columns
+    (otherwise a dbt build for a day before the first quote exists would fail).
     """
     conformed = conform(data, system, table)
     target_dir = partition_dir(root, system, table, load_date)
@@ -94,9 +97,6 @@ def write_partition(
     if target_dir.exists():
         for old in target_dir.glob("*.parquet"):
             old.unlink()
-
-    if conformed.num_rows == 0:
-        return None
 
     n = conformed.num_rows
     with_meta = conformed.append_column(

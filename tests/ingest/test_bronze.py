@@ -87,11 +87,24 @@ def test_rewriting_a_partition_replaces_it(tmp_path) -> None:
     assert len(list(path.parent.glob("*.parquet"))) == 1
 
 
-def test_empty_batch_clears_partition(tmp_path) -> None:
+def test_empty_batch_replaces_partition_with_schema_only_file(tmp_path) -> None:
+    """An empty day writes a zero-row file, so readers always find the full schema."""
     write_partition(_products(), tmp_path, "cpq", "product", LOAD_DATE, seed=42)
-    result = write_partition(_products(0), tmp_path, "cpq", "product", LOAD_DATE, seed=42)
-    assert result is None
-    assert not list(partition_dir(tmp_path, "cpq", "product", LOAD_DATE).glob("*.parquet"))
+    path = write_partition(_products(0), tmp_path, "cpq", "product", LOAD_DATE, seed=42)
+    written = pq.read_table(path)
+    assert written.num_rows == 0
+    assert written.schema == bronze_schema("cpq", "product")
+    assert list(path.parent.glob("*.parquet")) == [path]
+
+
+def test_duckdb_reads_table_with_only_empty_partitions(tmp_path) -> None:
+    """A table with no rows yet must still be queryable, with its columns."""
+    write_partition(_products(0), tmp_path, "cpq", "product", LOAD_DATE, seed=42)
+    glob = (tmp_path / "cpq" / "product" / "*" / "*.parquet").as_posix()
+    relation = duckdb.sql(f"SELECT * FROM read_parquet('{glob}', hive_partitioning = TRUE)")
+    assert "productId" in relation.columns
+    assert "load_date" in relation.columns
+    assert relation.fetchall() == []
 
 
 def test_duckdb_reads_load_date_from_partition_path(tmp_path) -> None:
