@@ -718,3 +718,68 @@ The two SCD2 dimensions read from these tables. dbt writes them by replaying one
 | `valid_to` | TIMESTAMP | When this version stopped being valid, or `9999-12-31` for the current version (renamed from dbt's `dbt_valid_to`). |
 
 The snapshot holds one row per version, so an item that changed twice has three rows.
+
+## Dashboard metrics
+
+The Streamlit dashboard reads the `marts` schema only. Each metric is a SQL query in `src/q2c/dashboard/metrics.py`, and this section is the written definition of each one. If the two disagree, the code is right and this section needs updating. The reasoning is in [ADR 0011](decisions/0011-dashboard-metrics.md).
+
+Conventions that apply to every metric:
+
+- **Region filter.** A deal or quote line counts when its sales rep's `region` (from `dim_sales_rep`) is one of the selected regions. A row whose rep is unknown (`sales_rep_sk = -1`) has the region `Unknown`. That region appears in the filter whenever any fact row has it, so those rows stay visible rather than dropping out unnoticed.
+- **Period filter.** Dates are inclusive. Each metric uses one date column, named below. The open pipeline doesn't use the period filter at all.
+- **Currency.** Money is in GBP. Quote lines are converted with their deal's exchange rate, taken from `fct_opportunity` as `estimated_value_gbp / estimated_value` and joined on `opportunity_id`. Every quote line is in the same currency as its deal.
+
+| Metric | Grain | Period filter applies to |
+|---|---|---|
+| Win rate | One row per close month | `close_date_key` |
+| Average discount | One row per quote month | `quote_date_key` |
+| Open pipeline | One row per open stage | Not applied (point in time) |
+| Median quote cycle | One row per won deal | `close_date_key` |
+| Price change impact | One row per quote month, and one per price change | `quote_date_key` |
+
+### Win rate
+
+- **Definition:** won ÷ closed, where closed means won or lost. Deals still open are left out.
+- **Rows:** `fct_opportunity` where `status` is `Won` or `Lost` and `close_date_key` is in the period.
+- **Columns:** `fct_opportunity.status`, `close_date_key`, `sales_rep_sk`. `dim_date.full_date` gives the month. `dim_sales_rep.region` applies the region filter.
+- **Caveats:** the period is the close date, not the creation date, so a deal created in one month and closed in another counts in the month it closed. The tile's help text gives the won and closed counts.
+
+### Average discount
+
+- **Definition:** value-weighted. The sum of `discount_amount` in GBP, divided by the sum of `list_amount` in GBP. It isn't the mean of the line percentages, so a 30% discount on a small line counts for less than 10% off a large one.
+- **Rows:** `fct_quote_line` where `is_latest_version` is TRUE and `quote_date_key` is in the period. A superseded quote version is ignored, so a discount that was later revised isn't counted twice.
+- **Columns:** `list_amount`, `discount_amount`, `requires_approval`, `is_latest_version`, `quote_date_key`, `sales_rep_sk`, `opportunity_id`. `fct_opportunity.estimated_value`, `estimated_value_gbp` for the rate.
+- **Caveats:**
+  - It measures discounts **offered**: the latest version of every quote counts, whatever its status (draft, rejected, accepted and so on). Discount on won business alone would be a separate measure.
+  - The chart's tooltip shows the share of lines on quotes needing approval. `requires_approval` is set on the quote version, so every line on a quote with any line above 20% counts.
+
+### Open pipeline
+
+- **Definition:** the estimated value in GBP of opportunities still open at the data date, by stage, for the stages `Qualify`, `Develop` and `Propose`, in that order. It isn't weighted by stage probability.
+- **Rows:** `fct_opportunity` where `status` is `Open`. The data date is the latest activity in the gold facts, shown in the page header.
+- **Columns:** `fct_opportunity.status`, `stage_name`, `estimated_value_gbp`, `sales_rep_sk`.
+- **Caveats:**
+  - Before a quote exists, `estimated_value` is a random estimate from the generator. After that it's the total of the current quote. So early-stage values are less reliable.
+  - An open deal at any other stage wouldn't appear in the chart.
+
+### Median quote cycle
+
+- **Definition:** the median of `quote_cycle_days` across deals won in the period. `quote_cycle_days` is the number of days from the first quote version on the deal to the accepted quote version.
+- **Rows:** `fct_opportunity` where `status` is `Won`, `quote_cycle_days` is not NULL and `close_date_key` is in the period.
+- **Columns:** `fct_opportunity.quote_cycle_days`, `opportunity_id`, `close_date_key`, `sales_rep_sk`.
+- **Caveats:** a won deal with no quote has no cycle time, so it isn't counted. The chart groups the days into one-week bins.
+
+### Price change impact
+
+- **Definition:** for accepted quote lines, the extra net revenue because the line was priced on a list price that followed a change, compared with the version before it:
+
+  `quantity × (list_price − previous_list_price) × (1 − discount_percent / 100) × (GBP rate)`
+
+  Price cuts come out negative. Both prices come from the `dim_price` version the line was priced on, so an old quote keeps its own price.
+- **Rows:** `fct_quote_line` where `quote_status` is `Accepted`, `previous_list_price` is not NULL and `quote_date_key` is in the period. Each line joins `dim_price` on `price_sk`, `dim_product` on `product_sk` and `dim_date` on `quote_date_key`.
+- **Columns:** `fct_quote_line.quantity`, `discount_percent`, `quote_status`, `price_sk`, `product_sk`, `quote_date_key`, `opportunity_id`. `dim_price.list_price`, `previous_list_price`, `price_list_name`, `price_change_pct`, `valid_from`. `dim_product.product_name`.
+- **Caveats:**
+  - Each price is compared only with the version immediately before it. A product repriced twice counts only its latest change, measured against the price before that.
+  - Only accepted lines count, so the figure is what the accepted deals gained or lost, not a forecast.
+  - It estimates the effect of the price at the quoted discount. It isn't a measured change in revenue.
+  - The first price version of a product has no previous version, so it's never counted as a change.

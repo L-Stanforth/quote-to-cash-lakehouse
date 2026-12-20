@@ -17,6 +17,7 @@ dependencies = [
     "faker>=40.83.0",
     "polars>=2.2.0",
     "pyarrow>=26.0.1",
+    "streamlit>=1.68.0",
 ]
 
 [project.scripts]

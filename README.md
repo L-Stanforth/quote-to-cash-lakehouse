@@ -4,7 +4,7 @@ An end-to-end data engineering project that models the quote-to-cash process: fr
 
 Synthetic CRM and CPQ data lands as raw Parquet (**bronze**), is cleaned and conformed with dbt (**silver**), and is published as a **star schema** with **SCD Type 2** history (**gold**). The pipeline is orchestrated with Dagster, tested in CI, and served to a Streamlit dashboard.
 
-> **Status:** milestone 5 (Dagster orchestration with a daily schedule) complete. See [Roadmap](#roadmap).
+> **Status:** milestone 6 (Streamlit dashboard) complete. See [Roadmap](#roadmap).
 
 ## Architecture
 
@@ -30,7 +30,7 @@ More detail in [docs/architecture.md](docs/architecture.md). Design decisions ar
 | Warehouse | DuckDB |
 | Transformation | dbt-core + dbt-duckdb |
 | Orchestration | Dagster (software-defined assets) |
-| Dashboard | Streamlit |
+| Dashboard | Streamlit, Altair, Polars |
 | Quality | pytest, ruff, sqlfluff, GitHub Actions |
 
 ## Getting started
@@ -177,6 +177,32 @@ Bronze rows are change events, not entities. A deal that changes on five differe
 
 All names, prices and addresses are invented. Names come from Faker, and the product catalogue is made up. The [data dictionary](docs/data_dictionary.md) documents every table and column.
 
+## Dashboard
+
+A Streamlit app reads the gold star schema and answers the questions a sales leader would ask of this data: how often we win, how much we discount, what's in the pipeline, how long quotes take to close, and what list price changes have done to revenue.
+
+It has a date range and a sales region filter, five headline tiles, and five charts. Each chart has a **Show data** table underneath it, so every number can be checked. The app only reads the `marts` schema, and it never writes.
+
+Run it once the warehouse is built:
+
+```bash
+uv run streamlit run dashboard/app.py
+```
+
+Then open http://localhost:8501. The server binds to localhost only (`.streamlit/config.toml`). If the warehouse is missing, locked by a pipeline run or not yet built, the page says so rather than showing a stack trace.
+
+The metrics, with their exact definitions, are in the [data dictionary](docs/data_dictionary.md#dashboard-metrics). In brief:
+
+- **Win rate:** won ÷ (won + lost) for deals closed in the period. Open deals are left out.
+- **Average discount:** total discount ÷ total list value, weighted by value rather than a simple average of percentages, on the latest version of each quote.
+- **Open pipeline:** estimated GBP value of open deals by stage, as at the data date.
+- **Median quote cycle:** days from first quote to accepted quote, for deals won in the period.
+- **Price change impact:** extra net revenue on accepted lines priced after a list price change, against the price before it. Price cuts show as negative.
+
+On the seed 42 dataset for 2025 the figures are a 33.9% win rate (296 won of 872 closed), an 11.5% average discount, £5.47m open across 111 opportunities, a 25-day median quote cycle and +£120k from price changes.
+
+The metric logic lives in `src/q2c/dashboard/metrics.py`, separate from the page in `dashboard/app.py`, so it's unit-tested against a small hand-built fixture without a browser. The reasoning for the metrics layer, the read-only short-lived connections and the caching is in [ADR 0011](docs/decisions/0011-dashboard-metrics.md).
+
 ## Running the checks
 
 ```bash
@@ -196,6 +222,7 @@ CI runs the same steps on every push and pull request, after generating a 30-day
 src/q2c/generator/      synthetic data generator
 src/q2c/ingest/         bronze layer helpers
 src/q2c/orchestration/  Dagster definitions
+src/q2c/dashboard/      dashboard metrics (SQL over the gold layer)
 transform/              dbt project
 dashboard/              Streamlit app
 tests/                  pytest suite
@@ -209,7 +236,7 @@ docs/                   architecture, data dictionary, ADRs
 3. ~~dbt staging and intermediate models~~
 4. ~~SCD2 snapshots and gold star schema~~
 5. ~~Dagster end-to-end pipeline with a daily schedule~~
-6. Streamlit dashboard
+6. ~~Streamlit dashboard~~
 7. Documentation polish
 8. Stretch: Azure deployment with Terraform/Bicep
 

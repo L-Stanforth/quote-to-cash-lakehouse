@@ -1,0 +1,18 @@
+# Streamlit settings for the dashboard (picked up when run from the repo root).
+
+[server]
+# Local only: don't expose the dashboard to other machines on the network.
+address = "localhost"
+headless = true
+
+[browser]
+# No usage statistics sent to Streamlit.
+gatherUsageStats = false
+
+# Widgets match the chart blue rather than Streamlit's default red. Set per mode, so the
+# app still follows the reader's light or dark setting (a plain [theme] pins it light).
+[theme.light]
+primaryColor = "#257de0"
+
+[theme.dark]
+primaryColor = "#338ced"

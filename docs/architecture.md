@@ -19,7 +19,7 @@ flowchart LR
     STG --> MART
     INT --> MART[Gold: star schema<br/>marts]
     SNAP --> MART
-    MART --> DASH[Streamlit]
+    MART --> DASH[Streamlit dashboard<br/>reads marts only]
 ```
 
 ## Layers
@@ -104,6 +104,15 @@ flowchart LR
 - **Schedule.** `daily_pipeline_schedule` runs at 02:00 UTC for the previous day's partition. It ships switched off, because snapshots must be taken in date order.
 - **Ordering guard.** Before building, the dbt asset checks that the previous day's partition has already been processed. If it hasn't, the run fails with a message naming the missing day, rather than leaving a permanent hole in the SCD2 history. Backfilling the gap as one range fixes it ([ADR 0010](decisions/0010-dagster-orchestration.md)).
 - **Failure behaviour.** If a snapshot replay fails, the run stops before the final build. Rerunning is safe, because snapshot replay only records versions that are new. If a dbt test fails in the final build, the tables built before it stay in place until the next successful run, and Dagster marks the check as failed.
+
+## Serving (Streamlit dashboard)
+
+The dashboard is the last hop, and it reads the gold layer only: the `marts` schema. It never touches bronze, silver or the snapshots, and it never writes. The design is in [ADR 0011](decisions/0011-dashboard-metrics.md).
+
+- **Metrics and presentation are separate.** `src/q2c/dashboard/metrics.py` holds every definition, as one SQL query per metric over `marts`, each returning a Polars DataFrame. `dashboard/app.py` only lays out the filters, tiles and charts and draws what the metrics return. A number that's wrong is wrong in one place, and the metrics can be tested against a small hand-built fixture without a browser. The definitions are in the [data dictionary](data_dictionary.md#dashboard-metrics).
+- **Short-lived, read-only connections.** Each query opens a read-only DuckDB connection, runs, and closes it. DuckDB allows one writer at a time, so a connection held open between page loads would block the nightly pipeline from writing. Held only for the length of a query, a pipeline run is blocked for as little time as possible. If the file is still locked, or the gold tables aren't built, the page says so instead of failing.
+- **Cached results.** Each metric is cached with `st.cache_data` for five minutes. The key includes the warehouse path, the file's last-modified time and the filters (a frozen dataclass, so it hashes cleanly). Changing any of them gives a fresh result, so a pipeline run that rewrites the warehouse shows up on the next page load. Errors aren't cached.
+- **Point in time.** Every metric follows the period filter except the open pipeline, which is a snapshot as at the data date. The region filter applies to all of them. The data dictionary lists each metric's rules.
 
 ## Generator
 
