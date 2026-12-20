@@ -27,7 +27,11 @@ jobs:
       - name: Unit tests
         run: uv run pytest
 
+      - name: Generate a small seeded dataset
+        run: |
+          uv run q2c-generate --start 2025-01-01 --days 14 --seed 42 --output data/bronze
+          test -n "$(find data/bronze -name '*.parquet' | head -1)"
+
       # Added in later milestones:
-      # - generate a small seeded dataset (uv run q2c-generate --start 2025-01-01 --days 7 --seed 42)
       # - sqlfluff lint transform/
       # - uv run dbt build --project-dir transform --profiles-dir transform

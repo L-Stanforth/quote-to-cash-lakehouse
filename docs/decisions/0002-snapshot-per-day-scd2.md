@@ -11,12 +11,12 @@ dbt snapshots record the state of a source **at the moment the snapshot runs**. 
 ## Options
 
 1. **Snapshot once over all bronze.** Simple, but loses intermediate history. Not acceptable.
-2. **Hand-rolled SCD2 model** using window functions (`LEAD(modified_on)`) over all bronze versions. Rebuilds full history in a single run, but doesn't use dbt snapshots and duplicates logic that dbt already provides.
+2. **Hand-rolled SCD2 model** using window functions (`LEAD(modified_at)`) over all bronze versions. Rebuilds full history in a single run, but doesn't use dbt snapshots and duplicates logic that dbt already provides.
 3. **Run the pipeline per day.** Staging models read bronze only up to an `as_of_date` variable, and the snapshot runs once per day. A backfill replays days in order.
 
 ## Decision
 
-Option 3. The generator adds a `modified_on` column to every source row. Staging models filter bronze to `load_date <= var('as_of_date')`, and Dagster runs the pipeline as **daily partitions**. Snapshots use the `timestamp` strategy on `modified_on`, so `valid_from` reflects when the change happened in the source, not when my pipeline ran.
+Option 3. Every source row carries its system's last-modified timestamp (`modifiedon` in CRM, `updatedAt` in CPQ), which staging standardises to `modified_at`. Staging models filter bronze to `load_date <= var('as_of_date')`, and Dagster runs the pipeline as **daily partitions**. Snapshots use the `timestamp` strategy on `modified_at`, so `valid_from` reflects when the change happened in the source, not when my pipeline ran.
 
 ## Consequences
 

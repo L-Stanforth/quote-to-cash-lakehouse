@@ -1,7 +1,6 @@
 """Command-line entry point for the synthetic data generator.
 
-Milestone 1 stub: parses and validates arguments only. The generation logic
-arrives in milestone 2.
+Thin wrapper over :func:`q2c.generator.generate`.
 """
 
 from __future__ import annotations
@@ -10,6 +9,8 @@ import argparse
 import logging
 from datetime import date
 from pathlib import Path
+
+from q2c.generator.runner import generate
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--output", type=Path, default=Path("data/bronze"), help="Bronze root folder."
     )
     parser.add_argument("--dirty", action="store_true", help="Inject known data-quality issues.")
+    parser.add_argument(
+        "--write-from",
+        type=date.fromisoformat,
+        default=None,
+        help="Only write partitions from this date (default: --start). Replays from --start.",
+    )
     return parser
 
 
@@ -39,12 +46,28 @@ def main(argv: list[str] | None = None) -> int:
     if args.days < 1:
         logger.error("--days must be at least 1")
         return 2
+    try:
+        summary = generate(
+            start=args.start,
+            days=args.days,
+            seed=args.seed,
+            output=args.output,
+            dirty=args.dirty,
+            write_from=args.write_from,
+        )
+    except ValueError as exc:
+        logger.error("%s", exc)
+        return 2
+    for name, rows in summary.rows_written.items():
+        logger.info("%-22s %8d rows", name, rows)
     logger.info(
-        "Generator not implemented yet (start=%s, days=%d, seed=%d, dirty=%s)",
-        args.start,
-        args.days,
-        args.seed,
-        args.dirty,
+        "Done: %d rows in %d partitions (%s to %s, seed=%d, dirty=%s)",
+        summary.total_rows,
+        summary.partitions_written,
+        summary.write_from,
+        summary.end,
+        summary.seed,
+        summary.dirty,
     )
     return 0
 

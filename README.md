@@ -4,7 +4,7 @@ An end-to-end data engineering project that models the quote-to-cash process: fr
 
 Synthetic CRM and CPQ data lands as raw Parquet (**bronze**), is cleaned and conformed with dbt (**silver**), and is published as a **star schema** with **SCD Type 2** history (**gold**). The pipeline is orchestrated with Dagster, tested in CI, and served to a Streamlit dashboard.
 
-> **Status:** milestone 1 (scaffold). See [Roadmap](#roadmap).
+> **Status:** milestone 2 (synthetic data generator) complete. See [Roadmap](#roadmap).
 
 ## Architecture
 
@@ -40,8 +40,43 @@ Prerequisites: [uv](https://docs.astral.sh/uv/) (`brew install uv`). uv installs
 ```bash
 uv sync
 cp .env.example .env
-uv run q2c-generate --start 2025-01-01 --days 30 --seed 42
+uv run q2c-generate --start 2025-01-01 --days 365 --seed 42
 ```
+
+This writes a year of bronze Parquet to `data/bronze/`. The generator is deterministic, so the same `--start` and `--seed` always give the same files. A few useful variants:
+
+```bash
+# Add known data-quality issues. Write them to a separate folder so the clean data stays intact.
+uv run q2c-generate --start 2025-01-01 --days 365 --seed 42 --dirty --output data/bronze-dirty
+
+# Regenerate a single day (2025-03-03). The simulation replays from --start, but only
+# the final day is written, because --days 62 ends on 2025-03-03.
+uv run q2c-generate --start 2025-01-01 --days 62 --seed 42 --write-from 2025-03-03
+```
+
+Rerunning a day replaces its partition, so it never creates duplicates. The reasoning is in [ADR 0003](docs/decisions/0003-deterministic-replay-generator.md).
+
+## Synthetic data
+
+The generator simulates a year of sales activity across two systems: a CRM (accounts, contacts, sales reps and opportunities) and a CPQ (products, price lists, quotes, quote lines and discount approvals). It runs on working days only, and:
+
+- starts with 25 sales staff (4 of them managers) and 300 accounts across the UK, Ireland, Germany, France, the Netherlands and the US, then adds roughly one new account every four working days;
+- creates two to six opportunities per working day and moves each through Qualify, Develop, Propose and Close;
+- prices quotes in GBP, EUR or USD depending on the account's country, and requires manager approval for any line discount above 20%;
+- revises quotes after a rejection or at the customer's request, so each deal can have several versions;
+- reprices products monthly and mid-month, applies a 3% uplift each January, renames products, promotes reps and moves accounts between owners, which gives the SCD2 dimensions real history to track.
+
+For 365 days with seed 42, the output looks like this:
+
+| Measure | Value |
+|---|---|
+| Distinct opportunities | 983 |
+| Win rate (won ÷ closed deals) | 34% (296 of 872) |
+| Bronze rows written | 14,141 across 10 tables and 1,144 partitions |
+
+Bronze rows are change events, not entities. A deal that changes on five different days appears five times, which is why the opportunity table has 3,522 rows for 983 deals.
+
+All names, prices and addresses are invented. Names come from Faker, and the product catalogue is made up. The [data dictionary](docs/data_dictionary.md) documents every table and column.
 
 ## Running the checks
 
@@ -66,7 +101,7 @@ docs/                   architecture, data dictionary, ADRs
 ## Roadmap
 
 1. ~~Repo scaffold, uv project, lint/test/CI skeleton~~
-2. Data generator (full history, incremental, dirty mode)
+2. ~~Data generator (full history, incremental, dirty mode)~~
 3. dbt staging and intermediate models
 4. SCD2 snapshots and gold star schema
 5. Dagster end-to-end pipeline with a daily schedule
