@@ -1,0 +1,26 @@
+name: q2c
+version: "1.0.0"
+config-version: 2
+profile: q2c
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+analysis-paths: ["analyses"]
+
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Staging only reads bronze partitions with load_date <= as_of_date (ADR 0002), which is
+  # how I replay the pipeline one day at a time. The default is far in the future, so a
+  # normal run reads everything that has been loaded.
+  as_of_date: "9999-12-31"
+
+models:
+  q2c:
+    staging:
+      +materialized: view
+      +schema: staging
+    intermediate:
+      +materialized: table
+      +schema: intermediate

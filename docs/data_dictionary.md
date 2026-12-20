@@ -1,6 +1,6 @@
 # Data dictionary
 
-This is the reference for the data the generator writes. I've documented the bronze layer in full. The silver and gold sections will follow in milestones 3 and 4.
+This is the reference for the data the generator writes. I've documented the bronze and silver layers in full. The gold section will follow in milestone 4.
 
 The contract lives in `src/q2c/ingest/schemas.py`, and the reasoning is in [ADR 0004](decisions/0004-bronze-schema-contract.md). If this document and the code disagree, the code is right and this document needs updating.
 
@@ -17,7 +17,7 @@ data/bronze/<system>/<table>/load_date=YYYY-MM-DD/part-0.parquet
 ```
 
 - `<system>` is `crm` or `cpq`.
-- Each partition holds only the rows created or changed that day, so the layer is incremental. A table with no changes that day has no file.
+- Each partition holds only the rows created or changed that day, so the layer is incremental. A table with no changes that day still gets a zero-row file with the full schema, so every table is always readable (see the addendum to ADR 0004).
 - Rerunning a day replaces its partition rather than appending to it, so reruns never create duplicates.
 
 Every table has two metadata columns, added by the bronze writer rather than the generator:
@@ -216,6 +216,313 @@ Each rate is the probability per row, applied independently, so one row can have
 | Late-arriving rows | 1% | All tables | The row is held back 1 to 3 days and lands in a later partition, keeping its original `modifiedon` or `updatedAt`. Rows still held when the run ends are never written. |
 | Inconsistent casing | 3% | `opportunity.stepname`, `contact.emailaddress1`, `systemuser.internalemailaddress`, `account.address1_country`, `price_list.currency`, `quote.status`, `quote_approval.decision` | One of the table's listed columns is upper- or lower-cased, chosen at random. |
 
-## Silver and gold layers
+## Silver layer
 
-The silver (`stg_` and `int_`) and gold (star schema) sections will follow in milestones 3 and 4.
+Silver is the dbt project in `transform/`. Staging (`stg_`) models clean each bronze table, and intermediate (`int_`) models hold the business logic. Models read the bronze Parquet in place, and the design is in [ADR 0007](decisions/0007-staging-grain-and-fix-vs-flag.md).
+
+### Naming conventions
+
+- **snake_case** for every column. Each CRM and CPQ column is renamed to it.
+- **`<entity>_id`** for keys. A foreign key keeps the parent's name, so `contact.account_id` points to `account.account_id`.
+- **`_at`** is a UTC `TIMESTAMP` with no time zone. CRM timestamps are converted from timezone-aware values, and CPQ ISO 8601 strings (ending in `Z`) are parsed.
+- **`_date`** is a `DATE`.
+- **`is_`** prefixes booleans. A few read better as verbs, such as `requires_approval`.
+- **`_gbp`** marks money converted to GBP at the deal's exchange rate ([ADR 0006](decisions/0006-multi-currency-opportunities.md)). Other money stays in the transaction currency.
+- **`status`** is readable text derived from a source code. **`state_code`** keeps the source code, so both are available.
+- **Metadata.** Every staging model keeps `_loaded_at` and `_batch_id` from bronze. It also has `load_date` (a `DATE`, from the bronze partition) and `is_latest` (see below).
+
+### How staging works
+
+- **Grain.** Each `stg_` model has one row per key per `modified_at`. A deal that changes on five days has five rows, so the history is kept.
+- **`is_latest`.** `TRUE` on the newest version of each key. The order is `modified_at` (from the source), then `_loaded_at`. A late-arriving older version is never marked latest.
+- **Duplicates.** Exact duplicates (same key and `modified_at`) are dropped, and the earliest load is kept.
+- **Casing.** Known values are mapped to canonical spelling, such as `united kingdom` to `United Kingdom`. Unknown values pass through, so the `accepted_values` tests still catch them.
+- **Null foreign keys** stay null. The `not_null` and `relationships` tests flag them.
+
+### Staging models
+
+#### `stg_crm__systemuser`
+
+Grain: one row per `systemuser_id` per `modified_at`.
+
+| Bronze | Silver | Change |
+|---|---|---|
+| `systemuserid` | `systemuser_id` | Renamed |
+| `fullname` | `full_name` | Renamed |
+| `internalemailaddress` | `email` | Renamed, lower-cased |
+| `title` | `job_title` | Renamed |
+| `businessunitname` | `business_unit` | Renamed |
+| `isdisabled` | `is_disabled` | Renamed |
+| `createdon` | `created_at` | Converted to UTC |
+| `modifiedon` | `modified_at` | Converted to UTC |
+
+#### `stg_crm__account`
+
+Grain: one row per `account_id` per `modified_at`.
+
+| Bronze | Silver | Change |
+|---|---|---|
+| `accountid` | `account_id` | Renamed |
+| `name` | `account_name` | Renamed |
+| `accountnumber` | `account_number` | Renamed |
+| `industrycode` | `industry` | Renamed |
+| `address1_city` | `city` | Renamed |
+| `address1_country` | `country` | Mapped to canonical country name |
+| `ownerid` | `owner_id` | Renamed |
+| `statecode` | `state_code` | Renamed |
+| (derived) | `status` | `Active` or `Inactive`, from `statecode` |
+| `createdon` | `created_at` | Converted to UTC |
+| `modifiedon` | `modified_at` | Converted to UTC |
+
+#### `stg_crm__contact`
+
+Grain: one row per `contact_id` per `modified_at`.
+
+| Bronze | Silver | Change |
+|---|---|---|
+| `contactid` | `contact_id` | Renamed |
+| `parentcustomerid` | `account_id` | Renamed. Null values are kept and flagged. |
+| `firstname` | `first_name` | Renamed |
+| `lastname` | `last_name` | Renamed |
+| `emailaddress1` | `email` | Renamed, lower-cased |
+| `jobtitle` | `job_title` | Renamed |
+| `statecode` | `state_code` | Renamed |
+| (derived) | `status` | `Active` or `Inactive`, from `statecode` |
+| `createdon` | `created_at` | Converted to UTC |
+| `modifiedon` | `modified_at` | Converted to UTC |
+
+#### `stg_crm__opportunity`
+
+Grain: one row per `opportunity_id` per `modified_at`. Money stays in the transaction currency.
+
+| Bronze | Silver | Change |
+|---|---|---|
+| `opportunityid` | `opportunity_id` | Renamed |
+| `name` | `opportunity_name` | Renamed |
+| `customerid` | `account_id` | Renamed. Null values are kept and flagged. |
+| `parentcontactid` | `contact_id` | Renamed. Null values are kept and flagged. |
+| `ownerid` | `owner_id` | Renamed |
+| `stepname` | `stage_name` | Text after the `-` (`Qualify`, `Develop`, `Propose`, `Close`), canonical casing |
+| `stepname` | `stage_number` | Number before the `-` (1 to 4), as an integer |
+| `statecode` | `state_code` | Renamed |
+| (derived) | `status` | `Open`, `Won` or `Lost`, from `statecode` |
+| `transactioncurrencyid` | `currency_code` | Upper-cased and trimmed |
+| `exchangerate` | `exchange_rate` | Renamed |
+| `estimatedvalue` | `estimated_value` | Renamed |
+| `estimatedclosedate` | `estimated_close_date` | Renamed |
+| `actualvalue` | `actual_value` | Renamed |
+| `actualclosedate` | `actual_close_date` | Renamed |
+| `createdon` | `created_at` | Converted to UTC |
+| `modifiedon` | `modified_at` | Converted to UTC |
+
+#### `stg_cpq__product`
+
+Grain: one row per `product_id` per `modified_at`. A rename is a new version.
+
+| Bronze | Silver | Change |
+|---|---|---|
+| `productId` | `product_id` | Renamed |
+| `sku` | `sku` | Unchanged |
+| `productName` | `product_name` | Renamed |
+| `productFamily` | `product_family` | Renamed |
+| `unitOfMeasure` | `unit_of_measure` | Renamed |
+| `isActive` | `is_active` | Renamed |
+| `createdAt` | `created_at` | Parsed to UTC `TIMESTAMP` |
+| `updatedAt` | `modified_at` | Parsed to UTC `TIMESTAMP` |
+
+#### `stg_cpq__price_list`
+
+Grain: one row per `price_list_id` per `modified_at`.
+
+| Bronze | Silver | Change |
+|---|---|---|
+| `priceListId` | `price_list_id` | Renamed |
+| `priceListName` | `price_list_name` | Renamed |
+| `currency` | `currency_code` | Upper-cased and trimmed |
+| `isActive` | `is_active` | Renamed |
+| `createdAt` | `created_at` | Parsed to UTC `TIMESTAMP` |
+| `updatedAt` | `modified_at` | Parsed to UTC `TIMESTAMP` |
+
+#### `stg_cpq__price_list_item`
+
+Grain: one row per `price_list_item_id` per `modified_at`. Each price change is a new version.
+
+| Bronze | Silver | Change |
+|---|---|---|
+| `priceListItemId` | `price_list_item_id` | Renamed |
+| `priceListId` | `price_list_id` | Renamed |
+| `productId` | `product_id` | Renamed |
+| `listPrice` | `list_price` | Renamed, `DECIMAL(18,2)` |
+| `createdAt` | `created_at` | Parsed to UTC `TIMESTAMP` |
+| `updatedAt` | `modified_at` | Parsed to UTC `TIMESTAMP` |
+
+#### `stg_cpq__quote`
+
+Grain: one row per `quote_id` per `modified_at`. A `quote_id` is one version, so `quote_number` is shared across versions.
+
+| Bronze | Silver | Change |
+|---|---|---|
+| `quoteId` | `quote_id` | Renamed |
+| `quoteNumber` | `quote_number` | Renamed |
+| `version` | `version` | Unchanged |
+| `opportunityId` | `opportunity_id` | Renamed |
+| `accountId` | `account_id` | Renamed |
+| `ownerId` | `owner_id` | Renamed |
+| `priceListId` | `price_list_id` | Renamed |
+| `status` | `status` | Mapped to canonical casing |
+| `quoteDate` | `quote_date` | Cast to `DATE` |
+| `expiryDate` | `expiry_date` | Cast to `DATE` |
+| `createdAt` | `created_at` | Parsed to UTC `TIMESTAMP` |
+| `updatedAt` | `modified_at` | Parsed to UTC `TIMESTAMP` |
+
+#### `stg_cpq__quote_line`
+
+Grain: one row per `quote_line_id` per `modified_at`. Lines are immutable, so each line belongs to one quote version.
+
+| Bronze | Silver | Change |
+|---|---|---|
+| `quoteLineId` | `quote_line_id` | Renamed |
+| `quoteId` | `quote_id` | Renamed |
+| `lineNumber` | `line_number` | Renamed |
+| `productId` | `product_id` | Renamed. Null values are kept and flagged. |
+| `quantity` | `quantity` | Unchanged |
+| `listPrice` | `list_price` | Renamed, `DECIMAL(18,2)` |
+| `discountPercent` | `discount_percent` | Renamed, `DECIMAL(5,2)` |
+| `netPrice` | `net_price` | Renamed, `DECIMAL(18,2)` |
+| `createdAt` | `created_at` | Parsed to UTC `TIMESTAMP` |
+| `updatedAt` | `modified_at` | Parsed to UTC `TIMESTAMP` |
+
+#### `stg_cpq__quote_approval`
+
+Grain: one row per `approval_id` per `modified_at`.
+
+| Bronze | Silver | Change |
+|---|---|---|
+| `approvalId` | `approval_id` | Renamed |
+| `quoteId` | `quote_id` | Renamed |
+| `approverId` | `approver_id` | Renamed |
+| `maxDiscountPercent` | `max_discount_percent` | Renamed, `DECIMAL(5,2)` |
+| `decision` | `decision` | Mapped to canonical casing |
+| `requestedAt` | `requested_at` | Parsed to UTC `TIMESTAMP` |
+| `decidedAt` | `decided_at` | Parsed to UTC `TIMESTAMP`. Null while `Pending`. |
+| `createdAt` | `created_at` | Parsed to UTC `TIMESTAMP` |
+| `updatedAt` | `modified_at` | Parsed to UTC `TIMESTAMP` |
+
+### Intermediate models
+
+The intermediate models are built as tables. Each one states its grain in the SQL, and the descriptions below come from `_intermediate__models.yml`.
+
+#### `int_data__horizon`
+
+Grain: exactly one row. The "today" the other models count to: the latest `modified_at` in the opportunity data being built, so it moves with `as_of_date` and rebuilds are deterministic (ADR 0008).
+
+| Column | Type | Description |
+|---|---|---|
+| `data_as_of` | TIMESTAMP | Latest opportunity `modified_at` in the build. |
+| `data_as_of_date` | DATE | The same, as a date. |
+
+#### `int_opportunity__current`
+
+Grain: one row per opportunity, at its latest version. Values are converted to GBP with the exchange rate captured on the deal ([ADR 0006](decisions/0006-multi-currency-opportunities.md)).
+
+| Column | Description |
+|---|---|
+| `opportunity_id` | Opportunity ID. |
+| `opportunity_name` | Deal name. |
+| `account_id` | The account the deal is for. |
+| `contact_id` | The main contact. |
+| `owner_id` | The sales rep who owns the deal. |
+| `stage_name` | Current sales stage. |
+| `stage_number` | Current stage order, 1 to 4. |
+| `state_code` | CRM state code: 0 = Open, 1 = Won, 2 = Lost. |
+| `status` | Open, Won or Lost. |
+| `currency_code` | Transaction currency. |
+| `exchange_rate` | Units of transaction currency per 1 GBP. |
+| `estimated_value` | Estimated value in transaction currency. |
+| `estimated_value_gbp` | Estimated value in GBP: `estimated_value / exchange_rate`. |
+| `actual_value` | Final value in transaction currency. Null unless won. |
+| `actual_value_gbp` | Final value in GBP: `actual_value / exchange_rate`. Null unless won. |
+| `estimated_close_date` | Planned close date. |
+| `actual_close_date` | Date the deal closed. Null while open. |
+| `created_at` | When the deal was created, in UTC. |
+| `modified_at` | When the deal last changed, in UTC. |
+| `days_open` | Days from creation to the newest change in the data. Open deals only. |
+| `cycle_days` | Days from creation to close. Won and lost deals only. |
+
+#### `int_opportunity__stage_history`
+
+Grain: one row per opportunity per stage entered. Built from the stage changes in each deal's version history. The model assumes a deal never re-enters a stage: the uniqueness test on `opportunity_id` and `stage_number` would fail if one did.
+
+| Column | Description |
+|---|---|
+| `opportunity_id` | The opportunity. |
+| `stage_name` | Stage entered. |
+| `stage_number` | Stage order, 1 to 4. |
+| `stage_entered_at` | When the opportunity entered the stage, in UTC. |
+| `stage_exited_at` | When it left the stage. Null for the current stage. |
+| `days_in_stage` | Whole days spent in the stage. For the current stage of an open deal this runs to the end of the data, and for a won or lost deal it is 0. |
+| `is_current_stage` | TRUE if this is the opportunity's current stage. |
+
+#### `int_quote__summary`
+
+Grain: one row per quote version (`quote_id`), at its latest status. Lines and approvals are rolled up onto the quote, and the total is converted to GBP with the parent opportunity's exchange rate.
+
+| Column | Description |
+|---|---|
+| `quote_id` | Quote version ID. |
+| `quote_number` | Quote reference shared across versions. |
+| `version` | Version number. |
+| `is_latest_version` | TRUE if this is the highest version of the quote number. |
+| `opportunity_id` | The deal the quote belongs to. |
+| `account_id` | The account the quote is for. |
+| `owner_id` | The sales rep who owns the quote. |
+| `price_list_id` | The price list used. |
+| `currency_code` | Currency of the quote, from its price list. |
+| `status` | Quote status. |
+| `quote_date` | Date the version was raised. |
+| `expiry_date` | Date the quote expires. |
+| `created_at` | When the version was created, in UTC. |
+| `modified_at` | When the version last changed, in UTC. |
+| `line_count` | Number of lines on the quote. |
+| `total_list` | Sum of quantity x list price across lines, in quote currency. |
+| `total_net` | Sum of net price across lines, in quote currency. |
+| `max_discount_percent` | Highest line discount on the quote. |
+| `requires_approval` | TRUE if any line discount is above 20%. |
+| `has_approved_approval` | TRUE if at least one approval on the quote was approved. |
+| `latest_approval_decision` | Decision on the most recently requested approval. Null if none. |
+| `total_net_gbp` | `total_net` in GBP, using the parent opportunity's exchange rate. |
+
+#### `int_quote_line__enriched`
+
+Grain: one row per quote line. Each line carries its quote version's attributes and a GBP net price.
+
+| Column | Description |
+|---|---|
+| `quote_line_id` | Quote line ID. |
+| `quote_id` | The quote version the line is on. |
+| `quote_number` | Quote reference shared across versions. |
+| `version` | Quote version number. |
+| `quote_status` | Status of the quote version. |
+| `quote_date` | Date the quote version was raised. |
+| `opportunity_id` | The deal the quote belongs to. |
+| `account_id` | The account the quote is for. |
+| `owner_id` | The sales rep who owns the quote. |
+| `price_list_id` | The price list used. |
+| `currency_code` | Quote currency. |
+| `line_number` | Position on the quote. |
+| `product_id` | The product on the line. |
+| `quantity` | Quantity. |
+| `list_price` | List price at quote time, in quote currency. |
+| `discount_percent` | Discount on the line, 0 to 100. |
+| `net_price` | Net price of the line in quote currency. |
+| `net_price_gbp` | `net_price` in GBP, using the parent opportunity's exchange rate. |
+| `created_at` | When the line was created, in UTC. |
+| `modified_at` | When the line last changed, in UTC. |
+
+### Tests
+
+Every model has a `schema.yml` entry with descriptions. Keys are checked with `unique` and `not_null`, or with `dbt_utils.unique_combination_of_columns` on key plus `modified_at` for staging. Foreign keys use `relationships`, and statuses and codes use `accepted_values`. Four singular tests in `transform/tests/` check business rules: discounts above 20% need an approval, net price equals quantity × list price × (1 − discount), a won deal has exactly one accepted quote, and a deal and its quotes share a currency.
+
+## Gold layer
+
+The gold layer (star schema) will be documented in milestone 4.

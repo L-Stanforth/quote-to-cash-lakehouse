@@ -9,6 +9,8 @@ authors = [
 # Pinned to 3.12 so dbt and Dagster (added later) stay within their supported range.
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "dbt-core>=1.12.8",
+    "dbt-duckdb>=1.12.0",
     "duckdb>=2.0.1",
     "faker>=40.83.0",
     "polars>=2.2.0",

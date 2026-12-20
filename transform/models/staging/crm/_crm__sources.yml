@@ -1,0 +1,128 @@
+version: 2
+
+sources:
+  - name: crm
+    description: "Dynamics-style CRM extract, written as bronze Parquet by the generator."
+    meta:
+      # Read straight from the bronze Parquet files with hive partitioning, so load_date
+      # becomes a column. Q2C_BRONZE_PATH lets CI and the dirty dataset point somewhere else.
+      external_location: "read_parquet('{{ env_var('Q2C_BRONZE_PATH', 'data/bronze') }}/crm/{name}/*/*.parquet', hive_partitioning = true)"
+    # Freshness is a demonstration only. It isn't run in CI (the generated data is historical, so
+    # it would always look stale), but `dbt source freshness` shows how I'd monitor a live feed.
+    loaded_at_field: _loaded_at
+    freshness:
+      warn_after: {count: 2, period: day}
+      error_after: {count: 7, period: day}
+    tables:
+      - name: systemuser
+        description: "Sales reps and managers."
+        columns:
+          - name: systemuserid
+            description: "Primary key."
+          - name: fullname
+            description: "Full name."
+          - name: internalemailaddress
+            description: "Work email on the synthetic demo domain."
+          - name: title
+            description: "Job title."
+          - name: businessunitname
+            description: "Sales region."
+          - name: isdisabled
+            description: "Whether the user is disabled."
+          - name: createdon
+            description: "When the user was created (UTC)."
+          - name: modifiedon
+            description: "When the user last changed (UTC)."
+          - name: _loaded_at
+            description: "Simulated load time (23:00 UTC on the load date), added by the bronze writer."
+          - name: _batch_id
+            description: "Deterministic batch UUID for the seed and load date, added by the bronze writer."
+      - name: account
+        description: "Customer companies."
+        columns:
+          - name: accountid
+            description: "Primary key."
+          - name: name
+            description: "Company name."
+          - name: accountnumber
+            description: "Account reference, e.g. ACC-000001."
+          - name: industrycode
+            description: "Industry label."
+          - name: address1_city
+            description: "City."
+          - name: address1_country
+            description: "Country name. Drives the price list currency."
+          - name: ownerid
+            description: "Account owner (systemuser)."
+          - name: statecode
+            description: "0 = Active, 1 = Inactive."
+          - name: createdon
+            description: "When the account was created (UTC)."
+          - name: modifiedon
+            description: "When the account last changed (UTC)."
+          - name: _loaded_at
+            description: "Simulated load time (23:00 UTC on the load date), added by the bronze writer."
+          - name: _batch_id
+            description: "Deterministic batch UUID for the seed and load date, added by the bronze writer."
+      - name: contact
+        description: "People at customer accounts."
+        columns:
+          - name: contactid
+            description: "Primary key."
+          - name: parentcustomerid
+            description: "The account the contact works for. Nullable in dirty mode."
+          - name: firstname
+            description: "First name."
+          - name: lastname
+            description: "Last name."
+          - name: emailaddress1
+            description: "Work email."
+          - name: jobtitle
+            description: "Job title."
+          - name: statecode
+            description: "0 = Active, 1 = Inactive."
+          - name: createdon
+            description: "When the contact was created (UTC)."
+          - name: modifiedon
+            description: "When the contact last changed (UTC)."
+          - name: _loaded_at
+            description: "Simulated load time (23:00 UTC on the load date), added by the bronze writer."
+          - name: _batch_id
+            description: "Deterministic batch UUID for the seed and load date, added by the bronze writer."
+      - name: opportunity
+        description: "Sales deals. One row per deal per day it changed."
+        columns:
+          - name: opportunityid
+            description: "Primary key."
+          - name: name
+            description: "Deal name."
+          - name: customerid
+            description: "The account the deal is for. Nullable in dirty mode."
+          - name: parentcontactid
+            description: "Main contact on the deal. Nullable in dirty mode."
+          - name: ownerid
+            description: "Sales rep who owns the deal."
+          - name: stepname
+            description: "Sales stage: 1-Qualify, 2-Develop, 3-Propose, 4-Close."
+          - name: statecode
+            description: "0 = Open, 1 = Won, 2 = Lost."
+          - name: transactioncurrencyid
+            description: "ISO currency code of all money on the deal."
+          - name: exchangerate
+            description: "Units of transaction currency per 1 GBP, fixed when the deal is created (ADR 0006)."
+          - name: estimatedvalue
+            description: "Estimated value in transaction currency."
+          - name: estimatedclosedate
+            description: "Planned close date."
+          - name: actualvalue
+            description: "Final value of a won deal in transaction currency. Null until won."
+          - name: actualclosedate
+            description: "Date the deal was won or lost. Null while open."
+          - name: createdon
+            description: "When the deal was created (UTC)."
+          - name: modifiedon
+            description: "When the deal last changed (UTC)."
+          - name: _loaded_at
+            description: "Simulated load time (23:00 UTC on the load date), added by the bronze writer."
+          - name: _batch_id
+            description: "Deterministic batch UUID for the seed and load date, added by the bronze writer."

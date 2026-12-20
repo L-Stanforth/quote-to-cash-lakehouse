@@ -1,0 +1,160 @@
+version: 2
+
+sources:
+  - name: cpq
+    description: "DealHub-style CPQ extract, written as bronze Parquet by the generator."
+    meta:
+      # Read straight from the bronze Parquet files with hive partitioning, so load_date
+      # becomes a column. Q2C_BRONZE_PATH lets CI and the dirty dataset point somewhere else.
+      external_location: "read_parquet('{{ env_var('Q2C_BRONZE_PATH', 'data/bronze') }}/cpq/{name}/*/*.parquet', hive_partitioning = true)"
+    # Freshness is a demonstration only. It isn't run in CI (the generated data is historical, so
+    # it would always look stale), but `dbt source freshness` shows how I'd monitor a live feed.
+    loaded_at_field: _loaded_at
+    freshness:
+      warn_after: {count: 2, period: day}
+      error_after: {count: 7, period: day}
+    tables:
+      - name: product
+        description: "Product catalogue. A rename is a new version."
+        columns:
+          - name: productId
+            description: "Primary key."
+          - name: sku
+            description: "Stock code."
+          - name: productName
+            description: "Product name."
+          - name: productFamily
+            description: "Product family."
+          - name: unitOfMeasure
+            description: "How the product is sold."
+          - name: isActive
+            description: "Whether the product is on sale."
+          - name: createdAt
+            description: "ISO 8601 creation timestamp."
+          - name: updatedAt
+            description: "ISO 8601 last-change timestamp."
+          - name: _loaded_at
+            description: "Simulated load time (23:00 UTC on the load date), added by the bronze writer."
+          - name: _batch_id
+            description: "Deterministic batch UUID for the seed and load date, added by the bronze writer."
+      - name: price_list
+        description: "One price list per currency."
+        columns:
+          - name: priceListId
+            description: "Primary key."
+          - name: priceListName
+            description: "Name of the list."
+          - name: currency
+            description: "Currency of every price on the list."
+          - name: isActive
+            description: "Whether the list is in use."
+          - name: createdAt
+            description: "ISO 8601 creation timestamp."
+          - name: updatedAt
+            description: "ISO 8601 last-change timestamp."
+          - name: _loaded_at
+            description: "Simulated load time (23:00 UTC on the load date), added by the bronze writer."
+          - name: _batch_id
+            description: "Deterministic batch UUID for the seed and load date, added by the bronze writer."
+      - name: price_list_item
+        description: "List price of a product on a price list. Changes are price change events."
+        columns:
+          - name: priceListItemId
+            description: "Primary key."
+          - name: priceListId
+            description: "The price list."
+          - name: productId
+            description: "The product."
+          - name: listPrice
+            description: "List price in the price list's currency."
+          - name: createdAt
+            description: "ISO 8601 creation timestamp."
+          - name: updatedAt
+            description: "ISO 8601 last-change timestamp."
+          - name: _loaded_at
+            description: "Simulated load time (23:00 UTC on the load date), added by the bronze writer."
+          - name: _batch_id
+            description: "Deterministic batch UUID for the seed and load date, added by the bronze writer."
+      - name: quote
+        description: "One row per quote version. A quote number is shared across versions."
+        columns:
+          - name: quoteId
+            description: "Primary key, one per version."
+          - name: quoteNumber
+            description: "Quote reference shared across versions."
+          - name: version
+            description: "Version number from 1."
+          - name: opportunityId
+            description: "The CRM deal."
+          - name: accountId
+            description: "The CRM account."
+          - name: ownerId
+            description: "The CRM sales rep."
+          - name: priceListId
+            description: "Price list used."
+          - name: status
+            description: "Workflow status: Draft, Submitted, Approved, Rejected, Accepted, Superseded, Expired."
+          - name: quoteDate
+            description: "Date the version was raised (YYYY-MM-DD)."
+          - name: expiryDate
+            description: "Date the quote expires (YYYY-MM-DD)."
+          - name: createdAt
+            description: "ISO 8601 creation timestamp."
+          - name: updatedAt
+            description: "ISO 8601 last-change timestamp."
+          - name: _loaded_at
+            description: "Simulated load time (23:00 UTC on the load date), added by the bronze writer."
+          - name: _batch_id
+            description: "Deterministic batch UUID for the seed and load date, added by the bronze writer."
+      - name: quote_line
+        description: "Lines on a quote version. Lines are immutable."
+        columns:
+          - name: quoteLineId
+            description: "Primary key."
+          - name: quoteId
+            description: "The quote version."
+          - name: lineNumber
+            description: "Position on the quote from 1."
+          - name: productId
+            description: "The product. Nullable in dirty mode."
+          - name: quantity
+            description: "Quantity."
+          - name: listPrice
+            description: "List price copied from the price list at quote time."
+          - name: discountPercent
+            description: "Discount on the line, 0 to 100."
+          - name: netPrice
+            description: "quantity x listPrice x (1 - discountPercent / 100)."
+          - name: createdAt
+            description: "ISO 8601 creation timestamp."
+          - name: updatedAt
+            description: "ISO 8601 last-change timestamp."
+          - name: _loaded_at
+            description: "Simulated load time (23:00 UTC on the load date), added by the bronze writer."
+          - name: _batch_id
+            description: "Deterministic batch UUID for the seed and load date, added by the bronze writer."
+      - name: quote_approval
+        description: "Discount approval request for a quote version."
+        columns:
+          - name: approvalId
+            description: "Primary key."
+          - name: quoteId
+            description: "The quote version being approved."
+          - name: approverId
+            description: "The manager who decides."
+          - name: maxDiscountPercent
+            description: "Highest line discount on the quote version."
+          - name: decision
+            description: "Pending, Approved or Rejected."
+          - name: requestedAt
+            description: "ISO 8601 request timestamp."
+          - name: decidedAt
+            description: "ISO 8601 decision timestamp. Null while Pending."
+          - name: createdAt
+            description: "ISO 8601 creation timestamp."
+          - name: updatedAt
+            description: "ISO 8601 last-change timestamp."
+          - name: _loaded_at
+            description: "Simulated load time (23:00 UTC on the load date), added by the bronze writer."
+          - name: _batch_id
+            description: "Deterministic batch UUID for the seed and load date, added by the bronze writer."

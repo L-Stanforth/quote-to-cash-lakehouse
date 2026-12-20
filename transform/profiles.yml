@@ -1,0 +1,8 @@
+q2c:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      # Relative paths resolve from the repo root, because I always run dbt from there.
+      path: "{{ env_var('Q2C_WAREHOUSE_PATH', 'data/warehouse.duckdb') }}"
+      threads: 4

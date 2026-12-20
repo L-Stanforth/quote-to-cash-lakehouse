@@ -1,0 +1,233 @@
+version: 2
+
+models:
+  - name: int_data__horizon
+    description: "A single row holding the data horizon: the latest modified_at in the data being built. It is the 'today' for open deals (ADR 0008)."
+    columns:
+      - name: data_as_of
+        description: "Latest modified_at across the opportunity versions, in UTC."
+        data_tests:
+          - not_null
+      - name: data_as_of_date
+        description: "The same moment as a date."
+        data_tests:
+          - not_null
+  - name: int_opportunity__current
+    description: "Current state of each opportunity (the latest version), with values converted to GBP."
+    columns:
+      - name: opportunity_id
+        description: "Opportunity ID."
+        data_tests:
+          - unique
+          - not_null
+      - name: opportunity_name
+        description: "Deal name."
+      - name: account_id
+        description: "The account the deal is for."
+      - name: contact_id
+        description: "The main contact."
+      - name: owner_id
+        description: "The sales rep who owns the deal."
+      - name: stage_name
+        description: "Current sales stage."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Qualify', 'Develop', 'Propose', 'Close']
+      - name: stage_number
+        description: "Current stage order, 1 to 4."
+      - name: state_code
+        description: "CRM state code: 0 = Open, 1 = Won, 2 = Lost."
+      - name: status
+        description: "Open, Won or Lost."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Open', 'Won', 'Lost']
+      - name: currency_code
+        description: "Transaction currency."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['GBP', 'EUR', 'USD']
+      - name: exchange_rate
+        description: "Units of transaction currency per 1 GBP."
+      - name: estimated_value
+        description: "Estimated value in transaction currency."
+      - name: estimated_value_gbp
+        description: "Estimated value in GBP: estimated_value / exchange_rate."
+      - name: actual_value
+        description: "Final value in transaction currency. Null unless won."
+      - name: actual_value_gbp
+        description: "Final value in GBP: actual_value / exchange_rate. Null unless won."
+      - name: estimated_close_date
+        description: "Planned close date."
+      - name: actual_close_date
+        description: "Date the deal closed. Null while open."
+      - name: created_at
+        description: "When the deal was created, in UTC."
+      - name: modified_at
+        description: "When the deal last changed, in UTC."
+      - name: days_open
+        description: "Days from creation to the newest change in the data. Open deals only."
+      - name: cycle_days
+        description: "Days from creation to close. Won and lost deals only."
+  - name: int_opportunity__stage_history
+    description: "Every stage an opportunity has entered, built from the stage changes in its version history."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [opportunity_id, stage_number]
+    columns:
+      - name: opportunity_id
+        description: "The opportunity."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('int_opportunity__current')
+                field: opportunity_id
+      - name: stage_name
+        description: "Stage entered."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Qualify', 'Develop', 'Propose', 'Close']
+      - name: stage_number
+        description: "Stage order, 1 to 4."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4]
+      - name: stage_entered_at
+        description: "When the opportunity entered the stage, in UTC."
+        data_tests:
+          - not_null
+      - name: stage_exited_at
+        description: "When it left the stage. Null for the current stage."
+      - name: days_in_stage
+        description: "Whole days spent in the stage. For the current stage of an open deal this runs to the end of the data, and for a won or lost deal it is 0."
+      - name: is_current_stage
+        description: "TRUE if this is the opportunity's current stage."
+  - name: int_quote__summary
+    description: "One row per quote version at its latest status, with line and approval roll-ups and a GBP total."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [quote_number, version]
+    columns:
+      - name: quote_id
+        description: "Quote version ID."
+        data_tests:
+          - unique
+          - not_null
+      - name: quote_number
+        description: "Quote reference shared across versions."
+        data_tests:
+          - not_null
+      - name: version
+        description: "Version number."
+      - name: is_latest_version
+        description: "TRUE if this is the highest version of the quote number."
+      - name: opportunity_id
+        description: "The deal the quote belongs to."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('int_opportunity__current')
+                field: opportunity_id
+      - name: account_id
+        description: "The account the quote is for."
+      - name: owner_id
+        description: "The sales rep who owns the quote."
+      - name: price_list_id
+        description: "The price list used."
+      - name: currency_code
+        description: "Currency of the quote, from its price list."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['GBP', 'EUR', 'USD']
+      - name: status
+        description: "Quote status."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Draft', 'Submitted', 'Approved', 'Rejected', 'Accepted', 'Superseded', 'Expired']
+      - name: quote_date
+        description: "Date the version was raised."
+      - name: expiry_date
+        description: "Date the quote expires."
+      - name: created_at
+        description: "When the version was created, in UTC."
+      - name: modified_at
+        description: "When the version last changed, in UTC."
+      - name: line_count
+        description: "Number of lines on the quote."
+      - name: total_list
+        description: "Sum of quantity x list price across lines, in quote currency."
+      - name: total_net
+        description: "Sum of net price across lines, in quote currency."
+      - name: max_discount_percent
+        description: "Highest line discount on the quote."
+      - name: requires_approval
+        description: "TRUE if any line discount is above 20%."
+      - name: has_approved_approval
+        description: "TRUE if at least one approval on the quote was approved."
+      - name: latest_approval_decision
+        description: "Decision on the most recently requested approval. Null if none."
+      - name: total_net_gbp
+        description: "total_net in GBP, using the parent opportunity's exchange rate."
+  - name: int_quote_line__enriched
+    description: "One row per quote line, enriched with its quote version's attributes and a GBP net price."
+    columns:
+      - name: quote_line_id
+        description: "Quote line ID."
+        data_tests:
+          - unique
+          - not_null
+      - name: quote_id
+        description: "The quote version the line is on."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('int_quote__summary')
+                field: quote_id
+      - name: quote_number
+        description: "Quote reference shared across versions."
+      - name: version
+        description: "Quote version number."
+      - name: quote_status
+        description: "Status of the quote version."
+      - name: quote_date
+        description: "Date the quote version was raised."
+      - name: opportunity_id
+        description: "The deal the quote belongs to."
+      - name: account_id
+        description: "The account the quote is for."
+      - name: owner_id
+        description: "The sales rep who owns the quote."
+      - name: price_list_id
+        description: "The price list used."
+      - name: currency_code
+        description: "Quote currency."
+      - name: line_number
+        description: "Position on the quote."
+      - name: product_id
+        description: "The product on the line."
+      - name: quantity
+        description: "Quantity."
+      - name: list_price
+        description: "List price at quote time, in quote currency."
+      - name: discount_percent
+        description: "Discount on the line, 0 to 100."
+      - name: net_price
+        description: "Net price of the line in quote currency."
+      - name: net_price_gbp
+        description: "net_price in GBP, using the parent opportunity's exchange rate."
+      - name: created_at
+        description: "When the line was created, in UTC."
+      - name: modified_at
+        description: "When the line last changed, in UTC."

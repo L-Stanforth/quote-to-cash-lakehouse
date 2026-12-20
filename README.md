@@ -4,7 +4,7 @@ An end-to-end data engineering project that models the quote-to-cash process: fr
 
 Synthetic CRM and CPQ data lands as raw Parquet (**bronze**), is cleaned and conformed with dbt (**silver**), and is published as a **star schema** with **SCD Type 2** history (**gold**). The pipeline is orchestrated with Dagster, tested in CI, and served to a Streamlit dashboard.
 
-> **Status:** milestone 2 (synthetic data generator) complete. See [Roadmap](#roadmap).
+> **Status:** milestone 3 (dbt staging and intermediate models) complete. See [Roadmap](#roadmap).
 
 ## Architecture
 
@@ -56,6 +56,40 @@ uv run q2c-generate --start 2025-01-01 --days 62 --seed 42 --write-from 2025-03-
 
 Rerunning a day replaces its partition, so it never creates duplicates. The reasoning is in [ADR 0003](docs/decisions/0003-deterministic-replay-generator.md).
 
+### Build the silver layer
+
+The silver layer is a dbt project in `transform/`. It reads the bronze Parquet in place and builds the staging and intermediate models into `data/warehouse.duckdb`.
+
+```bash
+uv run dbt deps --project-dir transform --profiles-dir transform
+uv run dbt build --project-dir transform --profiles-dir transform
+```
+
+Any number of days builds: tables with nothing new that day get a schema-only file, so every source always has its columns. Quotes only start on 16 January 2025, so use at least 30 days if you want the quote models to have rows.
+
+## Data quality
+
+The dirty dataset exists to prove the tests catch real problems. Generate it, then build against it:
+
+```bash
+uv run q2c-generate --start 2025-01-01 --days 365 --seed 42 --dirty --output data/bronze-dirty
+Q2C_BRONZE_PATH=data/bronze-dirty Q2C_WAREHOUSE_PATH=data/warehouse-dirty.duckdb \
+  uv run dbt build --project-dir transform --profiles-dir transform
+```
+
+This build is meant to fail. It fails on exactly four `not_null` tests, all on foreign keys the generator blanked out:
+
+| Column | Rows failing |
+|---|---|
+| `stg_cpq__quote_line.product_id` | 31 |
+| `stg_crm__opportunity.contact_id` | 7 |
+| `stg_crm__contact.account_id` | 3 |
+| `stg_crm__opportunity.account_id` | 2 |
+
+Staging fixes the other kinds of dirt. It drops exact duplicates, maps casing to canonical values and orders late-arriving rows by the source's own `modified_at`. A null foreign key has no safe fix, because I can't know which account or product it should point to, so staging leaves it null and the tests fail. That is the fix-or-flag decision in [ADR 0007](docs/decisions/0007-staging-grain-and-fix-vs-flag.md).
+
+dbt skips anything downstream of a failed test, so `dbt build` doesn't reach the intermediate models on dirty data. Running `dbt run` and then `dbt test` separately shows every intermediate and business-rule test still passes on dirty data, so the fixes in staging hold.
+
 ## Synthetic data
 
 The generator simulates a year of sales activity across two systems: a CRM (accounts, contacts, sales reps and opportunities) and a CPQ (products, price lists, quotes, quote lines and discount approvals). It runs on working days only, and:
@@ -72,7 +106,7 @@ For 365 days with seed 42, the output looks like this:
 |---|---|
 | Distinct opportunities | 983 |
 | Win rate (won ÷ closed deals) | 34% (296 of 872) |
-| Bronze rows written | 14,141 across 10 tables and 1,144 partitions |
+| Bronze rows written | 14,141 across 10 tables (3,650 daily partitions, including empty ones) |
 
 Bronze rows are change events, not entities. A deal that changes on five different days appears five times, which is why the opportunity table has 3,522 rows for 983 deals.
 
@@ -84,7 +118,11 @@ All names, prices and addresses are invented. Names come from Faker, and the pro
 uv run ruff check .
 uv run ruff format --check .
 uv run pytest
+uv run sqlfluff lint transform/models transform/tests
+uv run dbt build --project-dir transform --profiles-dir transform
 ```
+
+CI runs the same steps on every push and pull request, after generating a 30-day dataset.
 
 ## Repository layout
 
@@ -102,7 +140,7 @@ docs/                   architecture, data dictionary, ADRs
 
 1. ~~Repo scaffold, uv project, lint/test/CI skeleton~~
 2. ~~Data generator (full history, incremental, dirty mode)~~
-3. dbt staging and intermediate models
+3. ~~dbt staging and intermediate models~~
 4. SCD2 snapshots and gold star schema
 5. Dagster end-to-end pipeline with a daily schedule
 6. Streamlit dashboard

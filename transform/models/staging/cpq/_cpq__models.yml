@@ -1,0 +1,399 @@
+version: 2
+
+models:
+  - name: stg_cpq__product
+    description: "Product catalogue, one row per product version (a rename is a new version). Cleaned from cpq.product."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [product_id, modified_at]
+    columns:
+      - name: product_id
+        description: "Product ID."
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "is_latest"
+      - name: sku
+        description: "Stock code."
+      - name: product_name
+        description: "Product name at this version."
+      - name: product_family
+        description: "Product family."
+      - name: unit_of_measure
+        description: "How the product is sold."
+      - name: is_active
+        description: "Whether the product is on sale."
+      - name: created_at
+        description: "When the record was created, in UTC."
+      - name: modified_at
+        description: "When this version was last changed in the source system, in UTC."
+        data_tests:
+          - not_null
+      - name: _loaded_at
+        description: "When the row landed in bronze (simulated, 23:00 UTC on the load date)."
+      - name: _batch_id
+        description: "Deterministic batch ID for the load."
+      - name: load_date
+        description: "Bronze partition date the row was loaded in."
+      - name: is_latest
+        description: "TRUE for the latest version of this entity, ordered by modified_at then _loaded_at. Late-arriving older versions are not latest."
+        data_tests:
+          - not_null
+  - name: stg_cpq__price_list
+    description: "Price lists, one row per price list version. Cleaned from cpq.price_list."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [price_list_id, modified_at]
+    columns:
+      - name: price_list_id
+        description: "Price list ID."
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "is_latest"
+      - name: price_list_name
+        description: "Name of the list."
+      - name: currency_code
+        description: "Currency of every price on the list, upper-cased."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['GBP', 'EUR', 'USD']
+          - not_null
+      - name: is_active
+        description: "Whether the list is in use."
+      - name: created_at
+        description: "When the record was created, in UTC."
+      - name: modified_at
+        description: "When this version was last changed in the source system, in UTC."
+        data_tests:
+          - not_null
+      - name: _loaded_at
+        description: "When the row landed in bronze (simulated, 23:00 UTC on the load date)."
+      - name: _batch_id
+        description: "Deterministic batch ID for the load."
+      - name: load_date
+        description: "Bronze partition date the row was loaded in."
+      - name: is_latest
+        description: "TRUE for the latest version of this entity, ordered by modified_at then _loaded_at. Late-arriving older versions are not latest."
+        data_tests:
+          - not_null
+  - name: stg_cpq__price_list_item
+    description: "List prices, one row per price list item version (a price change is a new version). Cleaned from cpq.price_list_item."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [price_list_item_id, modified_at]
+    columns:
+      - name: price_list_item_id
+        description: "Price list item ID."
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "is_latest"
+      - name: price_list_id
+        description: "The price list."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_cpq__price_list')
+                field: price_list_id
+              config:
+                where: "is_latest"
+      - name: product_id
+        description: "The product."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_cpq__product')
+                field: product_id
+              config:
+                where: "is_latest"
+      - name: list_price
+        description: "List price in the price list's currency."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: created_at
+        description: "When the record was created, in UTC."
+      - name: modified_at
+        description: "When this version was last changed in the source system, in UTC."
+        data_tests:
+          - not_null
+      - name: _loaded_at
+        description: "When the row landed in bronze (simulated, 23:00 UTC on the load date)."
+      - name: _batch_id
+        description: "Deterministic batch ID for the load."
+      - name: load_date
+        description: "Bronze partition date the row was loaded in."
+      - name: is_latest
+        description: "TRUE for the latest version of this entity, ordered by modified_at then _loaded_at. Late-arriving older versions are not latest."
+        data_tests:
+          - not_null
+  - name: stg_cpq__quote
+    description: "Quotes, one row per quote version and update. Cleaned from cpq.quote."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [quote_id, modified_at]
+    columns:
+      - name: quote_id
+        description: "Quote version ID. One ID per version."
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "is_latest"
+      - name: quote_number
+        description: "Quote reference shared across versions."
+        data_tests:
+          - not_null
+      - name: version
+        description: "Version number, starting at 1."
+        data_tests:
+          - not_null
+      - name: opportunity_id
+        description: "The deal the quote belongs to."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_crm__opportunity')
+                field: opportunity_id
+              config:
+                where: "is_latest"
+      - name: account_id
+        description: "The account the quote is for."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_crm__account')
+                field: account_id
+              config:
+                where: "is_latest"
+      - name: owner_id
+        description: "The sales rep who owns the quote."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_crm__systemuser')
+                field: systemuser_id
+              config:
+                where: "is_latest"
+      - name: price_list_id
+        description: "The price list used."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_cpq__price_list')
+                field: price_list_id
+              config:
+                where: "is_latest"
+      - name: status
+        description: "Workflow status in canonical casing."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Draft', 'Submitted', 'Approved', 'Rejected', 'Accepted', 'Superseded', 'Expired']
+          - not_null
+      - name: quote_date
+        description: "Date the version was raised."
+        data_tests:
+          - not_null
+      - name: expiry_date
+        description: "Date the quote expires."
+      - name: created_at
+        description: "When the record was created, in UTC."
+      - name: modified_at
+        description: "When this version was last changed in the source system, in UTC."
+        data_tests:
+          - not_null
+      - name: _loaded_at
+        description: "When the row landed in bronze (simulated, 23:00 UTC on the load date)."
+      - name: _batch_id
+        description: "Deterministic batch ID for the load."
+      - name: load_date
+        description: "Bronze partition date the row was loaded in."
+      - name: is_latest
+        description: "TRUE for the latest row of each quote_id (each quote version), ordered by modified_at then _loaded_at. It is not the latest version of a quote number: use int_quote__summary.is_latest_version for that."
+        data_tests:
+          - not_null
+  - name: stg_cpq__quote_line
+    description: "Quote lines, one row per line. Lines are immutable per quote version. Cleaned from cpq.quote_line."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [quote_line_id, modified_at]
+    columns:
+      - name: quote_line_id
+        description: "Quote line ID."
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "is_latest"
+      - name: quote_id
+        description: "The quote version the line is on."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_cpq__quote')
+                field: quote_id
+              config:
+                where: "is_latest"
+      - name: line_number
+        description: "Position on the quote, starting at 1."
+      - name: product_id
+        description: "The product on the line. Not repaired when null: the tests flag it."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_cpq__product')
+                field: product_id
+              config:
+                where: "is_latest"
+      - name: quantity
+        description: "Quantity."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: false
+      - name: list_price
+        description: "List price at quote time."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: discount_percent
+        description: "Discount on the line, 0 to 100."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 100
+      - name: net_price
+        description: "quantity x list_price x (1 - discount_percent / 100)."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: created_at
+        description: "When the record was created, in UTC."
+      - name: modified_at
+        description: "When this version was last changed in the source system, in UTC."
+        data_tests:
+          - not_null
+      - name: _loaded_at
+        description: "When the row landed in bronze (simulated, 23:00 UTC on the load date)."
+      - name: _batch_id
+        description: "Deterministic batch ID for the load."
+      - name: load_date
+        description: "Bronze partition date the row was loaded in."
+      - name: is_latest
+        description: "TRUE for the latest version of this entity, ordered by modified_at then _loaded_at. Late-arriving older versions are not latest."
+        data_tests:
+          - not_null
+  - name: stg_cpq__quote_approval
+    description: "Discount approval requests, one row per approval version. Cleaned from cpq.quote_approval."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [approval_id, modified_at]
+    columns:
+      - name: approval_id
+        description: "Approval ID."
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "is_latest"
+      - name: quote_id
+        description: "The quote version being approved."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_cpq__quote')
+                field: quote_id
+              config:
+                where: "is_latest"
+      - name: approver_id
+        description: "The manager who decides."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_crm__systemuser')
+                field: systemuser_id
+              config:
+                where: "is_latest"
+      - name: max_discount_percent
+        description: "Highest line discount on the quote version."
+      - name: decision
+        description: "Approval decision in canonical casing."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Pending', 'Approved', 'Rejected']
+          - not_null
+      - name: requested_at
+        description: "When approval was requested, in UTC."
+        data_tests:
+          - not_null
+      - name: decided_at
+        description: "When the decision was made, in UTC. Null while Pending."
+      - name: created_at
+        description: "When the record was created, in UTC."
+      - name: modified_at
+        description: "When this version was last changed in the source system, in UTC."
+        data_tests:
+          - not_null
+      - name: _loaded_at
+        description: "When the row landed in bronze (simulated, 23:00 UTC on the load date)."
+      - name: _batch_id
+        description: "Deterministic batch ID for the load."
+      - name: load_date
+        description: "Bronze partition date the row was loaded in."
+      - name: is_latest
+        description: "TRUE for the latest version of this entity, ordered by modified_at then _loaded_at. Late-arriving older versions are not latest."
+        data_tests:
+          - not_null

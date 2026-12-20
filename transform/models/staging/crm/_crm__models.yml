@@ -1,0 +1,293 @@
+version: 2
+
+models:
+  - name: stg_crm__systemuser
+    description: "Sales reps and managers, one row per user version. Cleaned from crm.systemuser."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [systemuser_id, modified_at]
+    columns:
+      - name: systemuser_id
+        description: "Sales rep (system user) ID."
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "is_latest"
+      - name: full_name
+        description: "Full name."
+      - name: email
+        description: "Work email, lower-cased."
+      - name: job_title
+        description: "Job title."
+      - name: business_unit
+        description: "Sales region."
+      - name: is_disabled
+        description: "Whether the user is disabled."
+      - name: created_at
+        description: "When the record was created, in UTC."
+      - name: modified_at
+        description: "When this version was last changed in the source system, in UTC."
+        data_tests:
+          - not_null
+      - name: _loaded_at
+        description: "When the row landed in bronze (simulated, 23:00 UTC on the load date)."
+      - name: _batch_id
+        description: "Deterministic batch ID for the load."
+      - name: load_date
+        description: "Bronze partition date the row was loaded in."
+      - name: is_latest
+        description: "TRUE for the latest version of this entity, ordered by modified_at then _loaded_at. Late-arriving older versions are not latest."
+        data_tests:
+          - not_null
+  - name: stg_crm__account
+    description: "Customer companies, one row per account version. Cleaned from crm.account."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [account_id, modified_at]
+    columns:
+      - name: account_id
+        description: "Account ID."
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "is_latest"
+      - name: account_name
+        description: "Company name."
+      - name: account_number
+        description: "Account reference, e.g. ACC-000001."
+      - name: industry
+        description: "Industry label."
+      - name: city
+        description: "City."
+      - name: country
+        description: "Country name in its canonical spelling."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['United Kingdom', 'Ireland', 'Germany', 'France', 'Netherlands', 'United States']
+      - name: owner_id
+        description: "Account owner (sales rep)."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_crm__systemuser')
+                field: systemuser_id
+              config:
+                where: "is_latest"
+      - name: state_code
+        description: "CRM state code: 0 = Active, 1 = Inactive."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+      - name: status
+        description: "Readable status derived from state_code. Unrecognised codes show as Unknown (code), so they fail the tests."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Active', 'Inactive']
+          - not_null
+      - name: created_at
+        description: "When the record was created, in UTC."
+      - name: modified_at
+        description: "When this version was last changed in the source system, in UTC."
+        data_tests:
+          - not_null
+      - name: _loaded_at
+        description: "When the row landed in bronze (simulated, 23:00 UTC on the load date)."
+      - name: _batch_id
+        description: "Deterministic batch ID for the load."
+      - name: load_date
+        description: "Bronze partition date the row was loaded in."
+      - name: is_latest
+        description: "TRUE for the latest version of this entity, ordered by modified_at then _loaded_at. Late-arriving older versions are not latest."
+        data_tests:
+          - not_null
+  - name: stg_crm__contact
+    description: "People at customer accounts, one row per contact version. Cleaned from crm.contact."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [contact_id, modified_at]
+    columns:
+      - name: contact_id
+        description: "Contact ID."
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "is_latest"
+      - name: account_id
+        description: "The account the contact works for. Not repaired when null: the tests flag it."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_crm__account')
+                field: account_id
+              config:
+                where: "is_latest"
+      - name: first_name
+        description: "First name."
+      - name: last_name
+        description: "Last name."
+      - name: email
+        description: "Work email, lower-cased."
+      - name: job_title
+        description: "Job title."
+      - name: state_code
+        description: "CRM state code: 0 = Active, 1 = Inactive."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+      - name: status
+        description: "Readable status derived from state_code. Unrecognised codes show as Unknown (code), so they fail the tests."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Active', 'Inactive']
+          - not_null
+      - name: created_at
+        description: "When the record was created, in UTC."
+      - name: modified_at
+        description: "When this version was last changed in the source system, in UTC."
+        data_tests:
+          - not_null
+      - name: _loaded_at
+        description: "When the row landed in bronze (simulated, 23:00 UTC on the load date)."
+      - name: _batch_id
+        description: "Deterministic batch ID for the load."
+      - name: load_date
+        description: "Bronze partition date the row was loaded in."
+      - name: is_latest
+        description: "TRUE for the latest version of this entity, ordered by modified_at then _loaded_at. Late-arriving older versions are not latest."
+        data_tests:
+          - not_null
+  - name: stg_crm__opportunity
+    description: "Sales deals, one row per opportunity version. Cleaned from crm.opportunity. Money stays in the transaction currency."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [opportunity_id, modified_at]
+    columns:
+      - name: opportunity_id
+        description: "Opportunity ID."
+        data_tests:
+          - not_null
+          - unique:
+              config:
+                where: "is_latest"
+      - name: opportunity_name
+        description: "Deal name."
+      - name: account_id
+        description: "The account the deal is for. Not repaired when null: the tests flag it."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_crm__account')
+                field: account_id
+              config:
+                where: "is_latest"
+      - name: contact_id
+        description: "The main contact on the deal. Not repaired when null: the tests flag it."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_crm__contact')
+                field: contact_id
+              config:
+                where: "is_latest"
+      - name: owner_id
+        description: "Sales rep who owns the deal."
+        data_tests:
+          - not_null:
+              config:
+                where: "is_latest"
+          - relationships:
+              arguments:
+                to: ref('stg_crm__systemuser')
+                field: systemuser_id
+              config:
+                where: "is_latest"
+      - name: stage_name
+        description: "Sales stage name in canonical casing."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Qualify', 'Develop', 'Propose', 'Close']
+          - not_null
+      - name: stage_number
+        description: "Sales stage order, 1 (Qualify) to 4 (Close)."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4]
+          - not_null
+      - name: state_code
+        description: "CRM state code: 0 = Open, 1 = Won, 2 = Lost."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2]
+      - name: status
+        description: "Readable status derived from state_code. Unrecognised codes show as Unknown (code), so they fail the tests."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Open', 'Won', 'Lost']
+          - not_null
+      - name: currency_code
+        description: "ISO currency code of all money on the deal, upper-cased."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['GBP', 'EUR', 'USD']
+          - not_null
+      - name: exchange_rate
+        description: "Units of transaction currency per 1 GBP, fixed when the deal was created."
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: false
+      - name: estimated_value
+        description: "Estimated value in transaction currency."
+      - name: estimated_close_date
+        description: "Planned close date."
+      - name: actual_value
+        description: "Final value of a won deal in transaction currency. Null until won."
+      - name: actual_close_date
+        description: "Date the deal was won or lost. Null while open."
+      - name: created_at
+        description: "When the record was created, in UTC."
+      - name: modified_at
+        description: "When this version was last changed in the source system, in UTC."
+        data_tests:
+          - not_null
+      - name: _loaded_at
+        description: "When the row landed in bronze (simulated, 23:00 UTC on the load date)."
+      - name: _batch_id
+        description: "Deterministic batch ID for the load."
+      - name: load_date
+        description: "Bronze partition date the row was loaded in."
+      - name: is_latest
+        description: "TRUE for the latest version of this entity, ordered by modified_at then _loaded_at. Late-arriving older versions are not latest."
+        data_tests:
+          - not_null

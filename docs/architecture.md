@@ -28,6 +28,28 @@ flowchart LR
 | Silver | DuckDB (`data/warehouse.duckdb`) | dbt | One `stg_` model per source table; `int_` models for joins and business rules. |
 | Gold | DuckDB | dbt | Star schema. `dim_product` and `dim_price` are SCD2. |
 
+## Silver layer (dbt)
+
+Silver is the dbt project in `transform/`. It has two kinds of model: one `stg_` model per source table, which cleans and renames, and `int_` models, which hold the business logic. The column-level detail is in the [data dictionary](data_dictionary.md#silver-layer).
+
+- **Sources are read in place.** dbt doesn't copy bronze. Each source is a DuckDB `read_parquet` over the bronze folders with `hive_partitioning`, so `load_date` is a column. The bronze root comes from `Q2C_BRONZE_PATH` (default `data/bronze`), which is how CI and the dirty dataset point at other folders.
+- **The `as_of_date` variable** sets how far history is read. Staging only reads partitions with `load_date <= as_of_date`. It defaults to `9999-12-31`, so a normal run reads everything. Setting it to a past date replays the warehouse as it stood that day, the same replay idea as [ADR 0002](decisions/0002-snapshot-per-day-scd2.md).
+- **Version-grain staging with `is_latest`.** Each `stg_` model keeps every version of every entity, one row per key per `modified_at`. `is_latest` marks the newest version, ordered by the source's own `modified_at` and then `_loaded_at`. Ordering by the source timestamp, not the load date, means a late-arriving older version never becomes the latest. History models read all versions, and current-state models filter on `is_latest`.
+- **Fix versus flag.** Staging repairs what has one right answer: exact duplicates are dropped, casing is mapped to canonical values, and timestamps are converted to UTC. It flags what has no safe fix, such as a null foreign key, and the `not_null` and `relationships` tests fail the build. The reasoning is in [ADR 0007](decisions/0007-staging-grain-and-fix-vs-flag.md).
+- **Money stays in the transaction currency** in staging. The intermediate models convert it to GBP with the exchange rate captured on the deal ([ADR 0006](decisions/0006-multi-currency-opportunities.md)), so a historical deal doesn't move when rates do.
+
+The intermediate models and what each feeds in gold:
+
+| Model | Grain | Feeds |
+|---|---|---|
+| `int_data__horizon` | One row: the latest `modified_at` in the build, used as "today" ([ADR 0008](decisions/0008-data-horizon-and-schema-names.md)) | Day counts in the opportunity models |
+| `int_opportunity__current` | One row per opportunity, latest version, with GBP values and cycle or open-day counts | `fct_opportunity` |
+| `int_opportunity__stage_history` | One row per opportunity per stage entered, with days in each stage | `fct_opportunity_stage_history` |
+| `int_quote__summary` | One row per quote version, with line and approval roll-ups and a GBP total | Quote attributes for `int_quote_line__enriched`, and the business-rule tests. Its gold use is still to be decided in milestone 4. |
+| `int_quote_line__enriched` | One row per quote line, with its quote version's attributes and a GBP net price | `fct_quote_line` |
+
+Every model states its grain in a SQL comment, and every model has tests in its `schema.yml`.
+
 ## Processing model
 
 The pipeline runs as **daily partitions**. Each run processes bronze up to an `as_of_date` and then takes a dbt snapshot, so a backfill replays history one day at a time. See [ADR 0002](decisions/0002-snapshot-per-day-scd2.md).

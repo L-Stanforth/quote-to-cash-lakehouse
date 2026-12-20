@@ -27,11 +27,18 @@ jobs:
       - name: Unit tests
         run: uv run pytest
 
+      # 30 days so the dataset includes quotes (the first lands on 16 January) and the
+      # business-rule tests have real rows to check.
       - name: Generate a small seeded dataset
         run: |
-          uv run q2c-generate --start 2025-01-01 --days 14 --seed 42 --output data/bronze
+          uv run q2c-generate --start 2025-01-01 --days 30 --seed 42 --output data/bronze
           test -n "$(find data/bronze -name '*.parquet' | head -1)"
 
-      # Added in later milestones:
-      # - sqlfluff lint transform/
-      # - uv run dbt build --project-dir transform --profiles-dir transform
+      - name: SQL lint (sqlfluff)
+        run: uv run sqlfluff lint transform/models transform/tests
+
+      - name: dbt deps
+        run: uv run dbt deps --project-dir transform --profiles-dir transform
+
+      - name: dbt build
+        run: uv run dbt build --project-dir transform --profiles-dir transform

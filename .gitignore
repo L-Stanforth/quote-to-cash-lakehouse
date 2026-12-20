@@ -28,6 +28,7 @@ data/*
 transform/target/
 transform/dbt_packages/
 transform/logs/
+transform/.user.yml
 logs/
 
 # Dagster
