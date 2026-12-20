@@ -15,6 +15,7 @@ Each ADR records one meaningful choice: the context, the options I weighed, what
 | [0009](0009-gold-star-schema.md) | Gold star schema | Point-in-time joins to SCD2 dimensions, `-1` unknown members instead of NULL keys, and a replay runner to build history. |
 | [0010](0010-dagster-orchestration.md) | Dagster daily-partitioned assets | Assets rather than tasks, single-run backfills, a one-writer pool, and a guard that refuses to skip a day. |
 | [0011](0011-dashboard-metrics.md) | A tested metrics layer for the dashboard | Each metric defined once in SQL over the marts and unit-tested; the app only draws. |
+| [0012](0012-azure-as-design-not-deployment.md) | Zero cost, with Azure as a documented design | The cloud version needs paid services, so it's designed and mapped but not deployed; the code stays ready for it. |
 
 ## Adding one
 

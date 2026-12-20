@@ -2,7 +2,7 @@
 
 The pipeline follows the **medallion architecture**. A generator writes raw change events as Parquet (bronze). dbt cleans them into versioned staging models and business-logic models (silver). It then publishes a star schema with SCD Type 2 history (gold), which a Streamlit dashboard reads. Dagster runs it all as daily-partitioned assets, and GitHub Actions lints, tests and builds it on every push.
 
-Everything runs locally: DuckDB is the warehouse, and there are no servers to stand up. The section [From laptop to cloud](#from-laptop-to-cloud) maps each piece to its Azure equivalent.
+Everything runs locally on open-source tools: DuckDB is the warehouse, there are no servers to stand up, and nothing costs money. The section [From laptop to cloud](#from-laptop-to-cloud) maps each piece to its Azure equivalent.
 
 ## End-to-end view
 
@@ -196,14 +196,16 @@ The dirty dataset is the proof that the data tests work: it fails exactly the fo
 
 ## From laptop to cloud
 
-The project runs on a laptop, but each piece has a managed Azure equivalent. The Azure version is planned, not built yet. This is how each piece would map:
+The project runs on a laptop, but each piece has a managed Azure equivalent. **I designed the Azure version but haven't deployed it.** It would need a paid Azure subscription, and a Fabric capacity licence or a Databricks workspace, and I've kept this personal project at zero cost ([ADR 0012](decisions/0012-azure-as-design-not-deployment.md)). This is how each piece would map:
 
 | Local | Azure | What changes |
 |---|---|---|
 | `data/bronze/` Parquet | ADLS Gen2 container (or a Fabric lakehouse's Files area) | `Q2C_BRONZE_PATH` points at the storage account. The Hive layout stays. |
-| DuckDB warehouse | Fabric warehouse or Databricks SQL | A different dbt adapter and profile. The models are plain SQL with a few DuckDB functions to swap. |
+| DuckDB warehouse | Fabric warehouse or Databricks SQL | A different dbt adapter and profile, and a few DuckDB-specific functions to rewrite (listed in ADR 0012). |
 | dbt on the laptop | dbt in a container job | Same project and commands. |
 | Dagster on the laptop | Dagster in Azure Container Apps, or the same assets triggered from Data Factory | The asset definitions don't change. |
 | Streamlit on localhost | Power BI over the gold tables, or Streamlit in Container Apps behind Entra ID sign-in | The metric definitions move into Power BI measures or stay in the metrics module. |
-| `.env` file | Azure Key Vault, managed identities | No secrets in config. |
+| `Q2C_*` environment variables | App settings, with any secrets in Azure Key Vault and managed identities for access | The project has no secrets today. A deployment would only add cloud credentials, and those would never live in the repo. |
 | Manual setup | Terraform or Bicep | Storage, compute and identity defined as code. |
+
+Because the paths are configuration and bronze is already Parquet in a lake layout, most of the move is configuration and an adapter change rather than a rewrite. The parts I'd expect to take real work are rewriting the DuckDB-specific SQL and writing the infrastructure as code.

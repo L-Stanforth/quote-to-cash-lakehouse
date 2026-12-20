@@ -20,7 +20,7 @@ I work with CPQ and CRM systems day to day, so I built the pipeline I'd want beh
 | **Data quality** | 241 dbt tests, including business rules and SCD2 integrity, proved against a deliberately dirty dataset. [Below](#data-quality-proved-not-assumed) |
 | **Software engineering** | 91 pytest tests, ruff and sqlfluff, a schema contract every bronze batch must match, and GitHub Actions CI that builds the warehouse end to end. |
 | **Metrics and BI** | Metric definitions in one tested module, separate from the dashboard. [ADR 0011](docs/decisions/0011-dashboard-metrics.md) |
-| **Documentation** | Eleven architecture decision records, a full [data dictionary](docs/data_dictionary.md) and a [run guide](docs/running.md). |
+| **Documentation** | Twelve architecture decision records, a full [data dictionary](docs/data_dictionary.md) and a [run guide](docs/running.md). |
 
 ## Architecture
 
@@ -45,7 +45,7 @@ flowchart LR
 | Gold | Facts and dimensions; product and price history kept as SCD2 | dbt snapshots and marts |
 | Serving | Five sales metrics with period and region filters | Streamlit, Altair |
 
-The full picture, including how each piece would move to Azure, is in [docs/architecture.md](docs/architecture.md).
+The full picture, including how each piece would move to Azure, is in [docs/architecture.md](docs/architecture.md). The project runs entirely on free, open-source tools; the Azure version is designed but not deployed, because it needs a paid subscription.
 
 ## Problems worth talking about
 
@@ -126,6 +126,6 @@ docs/                   architecture, data dictionary, run guide, decision recor
 5. ~~Dagster end-to-end pipeline with a daily schedule~~
 6. ~~Streamlit dashboard~~
 7. ~~Documentation polish~~
-8. Azure deployment with Terraform or Bicep: bronze on ADLS Gen2, the warehouse on Fabric or Databricks, secrets in Key Vault ([the plan](docs/architecture.md#from-laptop-to-cloud))
+8. ~~Azure design~~: bronze on ADLS Gen2, the warehouse on Fabric or Databricks, secrets in Key Vault, infrastructure as Terraform or Bicep. **Designed but not deployed:** it needs a paid Azure subscription and a Fabric or Databricks licence, and I've kept this project free to run ([the design](docs/architecture.md#from-laptop-to-cloud), [ADR 0012](docs/decisions/0012-azure-as-design-not-deployment.md)).
 
 Next improvements I'd make: write-audit-publish for the gold build, so a failed test never leaves half-updated tables visible, and a price-list dimension with its own history.
