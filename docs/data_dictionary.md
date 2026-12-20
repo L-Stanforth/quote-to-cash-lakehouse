@@ -1,6 +1,6 @@
 # Data dictionary
 
-This is the reference for the data the generator writes. I've documented the bronze, silver and gold layers in full.
+This is the reference for every table and column in the project: the bronze files the generator writes, the silver and gold models dbt builds, and the dashboard's metrics.
 
 The contract lives in `src/q2c/ingest/schemas.py`, and the reasoning is in [ADR 0004](decisions/0004-bronze-schema-contract.md). If this document and the code disagree, the code is right and this document needs updating.
 
@@ -140,7 +140,7 @@ One price list per currency.
 
 #### `cpq.price_list_item`
 
-The list price of a product on a price list. Changes here are the price change events that the SCD2 dimension will track.
+The list price of a product on a price list. Changes here are the price change events that `dim_price` keeps as SCD2 history.
 
 | Column | Type | Description | Allowed values or FK |
 |---|---|---|---|
@@ -238,6 +238,7 @@ Silver is the dbt project in `transform/`. Staging (`stg_`) models clean each br
 - **Duplicates.** Exact duplicates (same key and `modified_at`) are dropped, and the earliest load is kept.
 - **Casing.** Known values are mapped to canonical spelling, such as `united kingdom` to `United Kingdom`. Unknown values pass through, so the `accepted_values` tests still catch them.
 - **Null foreign keys** stay null. The `not_null` and `relationships` tests flag them.
+- **Lineage columns.** Every `stg_` model ends with `_loaded_at`, `_batch_id` and `load_date` (the bronze partition), plus `is_latest`. They aren't repeated in the tables below.
 
 ### Staging models
 
@@ -410,7 +411,7 @@ Grain: one row per `approval_id` per `modified_at`.
 
 ### Intermediate models
 
-The intermediate models are built as tables. Each one states its grain in the SQL, and the descriptions below come from `_intermediate__models.yml`.
+The intermediate models are built as tables, apart from the two `__current` views that feed the snapshots. Each one states its grain in the SQL, and the descriptions below come from `_intermediate__models.yml`.
 
 #### `int_data__horizon`
 
@@ -420,6 +421,15 @@ Grain: exactly one row. The "today" the other models count to: the latest `modif
 |---|---|---|
 | `data_as_of` | TIMESTAMP | Latest opportunity `modified_at` in the build. |
 | `data_as_of_date` | DATE | The same, as a date. |
+
+#### `int_product__current` and `int_price_list_item__current`
+
+Grain: one row per product, and one row per price list item, at the latest version as at `as_of_date`. These are views, not tables: each is `stg_` filtered to `is_latest`, and it's what the snapshot reads each day (ADR 0002). The snapshot compares it with the history it already holds, so it only ever needs the latest version.
+
+- `int_product__current`: `product_id`, `sku`, `product_name`, `product_family`, `unit_of_measure`, `is_active`, `created_at`, `modified_at`.
+- `int_price_list_item__current`: `price_list_item_id`, `price_list_id`, `product_id`, `list_price`, `created_at`, `modified_at`.
+
+The columns mean the same as in `stg_cpq__product` and `stg_cpq__price_list_item`.
 
 #### `int_opportunity__current`
 
@@ -521,11 +531,11 @@ Grain: one row per quote line. Each line carries its quote version's attributes 
 
 ### Tests
 
-Every model has a `schema.yml` entry with descriptions. Keys are checked with `unique` and `not_null`, or with `dbt_utils.unique_combination_of_columns` on key plus `modified_at` for staging. Foreign keys use `relationships`, and statuses and codes use `accepted_values`. Four singular tests in `transform/tests/` check business rules: discounts above 20% need an approval, net price equals quantity × list price × (1 − discount), a won deal has exactly one accepted quote, and a deal and its quotes share a currency.
+Every model has a `schema.yml` entry with descriptions. Keys are checked with `unique` and `not_null`, or with `dbt_utils.unique_combination_of_columns` on key plus `modified_at` for staging. Foreign keys use `relationships`, and statuses and codes use `accepted_values`. Singular tests in `transform/tests/` check the business rules: discounts above 20% need an approval, net price equals quantity × list price × (1 − discount), a won deal has exactly one accepted quote and no deal has two, a deal and its quotes share a currency, and won GBP revenue matches the accepted quote lines. The gold layer adds its own singular and generic tests, listed under [Gold layer](#gold-layer).
 
 ## Gold layer
 
-The gold layer is a star schema in the `marts` schema: three SCD2 and SCD1 dimensions, plus `dim_date`, and three facts. The design is in [ADR 0009](decisions/0009-gold-star-schema.md).
+The gold layer is a star schema in the `marts` schema: four dimensions (two SCD2, two SCD1), plus `dim_date`, and three facts. The design is in [ADR 0009](decisions/0009-gold-star-schema.md).
 
 ### Conventions
 
@@ -607,7 +617,7 @@ Grain: one row per sales rep, at its current state.
 
 #### `dim_date`
 
-Grain: one row per calendar day from 2024-01-01 to 2026-12-31, plus the unknown member. Generated with `dbt_utils.date_spine`.
+Grain: one row per calendar day from 01/01/2024 to 31/12/2026, plus the unknown member. Generated with `dbt_utils.date_spine`.
 
 | Column | Type | Description |
 |---|---|---|
@@ -704,13 +714,13 @@ Grain: one row per opportunity per stage entered.
 
 ### Snapshots (`snapshots` schema)
 
-The two SCD2 dimensions read from these tables. dbt writes them by replaying one day at a time (see [architecture](architecture.md#gold-layer-dbt-marts)). Both use the timestamp strategy, so a new version is recorded whenever `modified_at` moves forward.
+The two SCD2 dimensions read from these tables. dbt writes them by replaying one day at a time (see [architecture](architecture.md#gold-layer-dbt-snapshots-and-marts)). Both use the timestamp strategy, so a new version is recorded whenever `modified_at` moves forward.
 
 `snp_cpq__product` has these columns: `product_id`, `sku`, `product_name`, `product_family`, `unit_of_measure`, `is_active`, `created_at` and `modified_at`, followed by the four metadata columns below. `snp_cpq__price_list_item` has `price_list_item_id`, `price_list_id`, `product_id`, `list_price`, `created_at` and `modified_at`, followed by the same metadata. The table below describes the columns they share.
 
 | Column | Type | Description |
 |---|---|---|
-| `created_at` | TIMESTAMP | When the record was created, in UTC.
+| `created_at` | TIMESTAMP | When the record was created, in UTC. |
 | `modified_at` | TIMESTAMP | When this version changed in the source. This is the snapshot's `updated_at`. |
 | `dbt_scd_id` | VARCHAR | dbt's row ID: an MD5 hash of the unique key and `dbt_updated_at`. |
 | `dbt_updated_at` | TIMESTAMP | The value used to decide whether a new version was recorded. It equals `modified_at`. |

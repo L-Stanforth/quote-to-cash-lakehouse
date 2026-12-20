@@ -14,7 +14,7 @@ Two small choices came up in the silver layer that are easy to get wrong and har
 **"Today"**
 
 - `CURRENT_DATE` is the obvious choice, but it makes the models non-deterministic: the same data built tomorrow gives different numbers. It also ignores `as_of_date`. A backfill of 31 March 2025 would count open deals up to December 2026.
-- **Decision:** use the **data horizon**, the latest `modified_at` present in the data being built. It moves with `as_of_date`, so each daily partition sees the world as it was that day, and rebuilding gives identical results. That's an idempotency requirement from CLAUDE.md, applied to time.
+- **Decision:** use the **data horizon**, the latest `modified_at` present in the data being built. It moves with `as_of_date`, so each daily partition sees the world as it was that day, and rebuilding gives identical results. That's the pipeline's idempotency requirement, applied to time.
 
 **Schema names**
 
