@@ -127,5 +127,3 @@ docs/                   architecture, data dictionary, run guide, decision recor
 6. ~~Streamlit dashboard~~
 7. ~~Documentation polish~~
 8. ~~Azure design~~: bronze on ADLS Gen2, the warehouse on Fabric or Databricks, secrets in Key Vault, infrastructure as Terraform or Bicep. **Designed but not deployed:** it needs a paid Azure subscription and a Fabric or Databricks licence, and I've kept this project free to run ([the design](docs/architecture.md#from-laptop-to-cloud), [ADR 0012](docs/decisions/0012-azure-as-design-not-deployment.md)).
-
-Next improvements I'd make: write-audit-publish for the gold build, so a failed test never leaves half-updated tables visible, and a price-list dimension with its own history.
