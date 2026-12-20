@@ -1,0 +1,74 @@
+# SCD Type 2 history for the two slowly changing CPQ tables (ADR 0002). A dbt snapshot only
+# records what it sees on the day it runs, so the pipeline runs these once per day, in order,
+# with as_of_date moving forward. valid_from is the source's own modified_at, not the run time.
+snapshots:
+  - name: snp_cpq__product
+    description: "SCD2 history of products: one row per product version, so renames are kept."
+    relation: ref('int_product__current')
+    data_tests:
+      - snapshot_matches_rebuilt_history:
+          arguments:
+            staging_model: ref('stg_cpq__product')
+            key: product_id
+            compare_columns: [product_name]
+    config:
+      schema: snapshots
+      unique_key: product_id
+      strategy: timestamp
+      updated_at: modified_at
+      snapshot_meta_column_names:
+        dbt_valid_from: valid_from
+        dbt_valid_to: valid_to
+      # Current rows get a far-future valid_to rather than NULL, so range joins need no COALESCE.
+      # dbt doesn't render macros in this YAML, so this literal must match far_future() in
+      # macros/gold.sql.
+      dbt_valid_to_current: "CAST('9999-12-31' AS TIMESTAMP)"
+    columns:
+      - name: product_id
+        description: "Natural key of the product."
+        data_tests:
+          - not_null
+      - name: product_name
+        description: "Product name at this version."
+      - name: valid_from
+        description: "When this version became valid (the source's modified_at)."
+        data_tests:
+          - not_null
+      - name: valid_to
+        description: "When this version stopped being valid. 9999-12-31 for the current version."
+        data_tests:
+          - not_null
+
+  - name: snp_cpq__price_list_item
+    description: "SCD2 history of list prices: one row per price list item version, so price changes are kept."
+    relation: ref('int_price_list_item__current')
+    data_tests:
+      - snapshot_matches_rebuilt_history:
+          arguments:
+            staging_model: ref('stg_cpq__price_list_item')
+            key: price_list_item_id
+            compare_columns: [list_price]
+    config:
+      schema: snapshots
+      unique_key: price_list_item_id
+      strategy: timestamp
+      updated_at: modified_at
+      snapshot_meta_column_names:
+        dbt_valid_from: valid_from
+        dbt_valid_to: valid_to
+      dbt_valid_to_current: "CAST('9999-12-31' AS TIMESTAMP)"
+    columns:
+      - name: price_list_item_id
+        description: "Natural key of the price list item."
+        data_tests:
+          - not_null
+      - name: list_price
+        description: "List price at this version, in the price list's currency."
+      - name: valid_from
+        description: "When this version became valid (the source's modified_at)."
+        data_tests:
+          - not_null
+      - name: valid_to
+        description: "When this version stopped being valid. 9999-12-31 for the current version."
+        data_tests:
+          - not_null

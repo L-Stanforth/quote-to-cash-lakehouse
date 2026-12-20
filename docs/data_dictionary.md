@@ -1,6 +1,6 @@
 # Data dictionary
 
-This is the reference for the data the generator writes. I've documented the bronze and silver layers in full. The gold section will follow in milestone 4.
+This is the reference for the data the generator writes. I've documented the bronze, silver and gold layers in full.
 
 The contract lives in `src/q2c/ingest/schemas.py`, and the reasoning is in [ADR 0004](decisions/0004-bronze-schema-contract.md). If this document and the code disagree, the code is right and this document needs updating.
 
@@ -525,4 +525,196 @@ Every model has a `schema.yml` entry with descriptions. Keys are checked with `u
 
 ## Gold layer
 
-The gold layer (star schema) will be documented in milestone 4.
+The gold layer is a star schema in the `marts` schema: three SCD2 and SCD1 dimensions, plus `dim_date`, and three facts. The design is in [ADR 0009](decisions/0009-gold-star-schema.md).
+
+### Conventions
+
+- **Surrogate keys** (`*_sk`) are MD5 hashes from `dbt_utils.generate_surrogate_key`, so they are 32 characters. A dimension's key is built from its natural key, and an SCD2 key also includes `valid_from`, so each version gets its own key. Facts that have no natural key of their own, such as stage history, hash their natural key plus a sequence (the stage number).
+- **Natural keys** keep the source ID (`product_id`, `account_id` and so on), so the facts can also be read without a dimension join.
+- **Unknown member.** Every dimension has a row with `-1` as its key and `Unknown` for text attributes. Numeric attributes are NULL. Facts use `-1` rather than NULL when a lookup fails, so they never hold a NULL key.
+- **Date keys** (`*_date_key`) are integers in `YYYYMMDD` form, so `20250131` is 31 January 2025. A missing date becomes `-1`, which is why `close_date_key` is `-1` on open deals. The date dimension has the same `-1` row.
+- **Fiscal calendar.** UK financial year, April to March. It is named for the year it ends in: FY2025 runs from 1 April 2024 to 31 March 2025. Fiscal quarter 1 is April to June, and `fiscal_year_label` gives the text form, such as `FY2025`.
+- **SCD2 validity.** `valid_from` and `valid_to` are timestamps, and `valid_to` is `9999-12-31` for the current version. `is_current` is TRUE for that version. Joins use `valid_from <= event time < valid_to`.
+- **Reserved-word renames.** Some names differ from the source to avoid SQL reserved words. For example, `year` and `quarter` are `calendar_year` and `calendar_quarter`, and `title` is `job_title` in staging but `title` in the sales rep dimension.
+
+### Dimensions
+
+#### `dim_product` (SCD Type 2)
+
+Grain: one row per product version. A rename creates a new row. Built from `snp_cpq__product`.
+
+| Column | Type | Description |
+|---|---|---|
+| `product_sk` | VARCHAR | Surrogate key of the product version (`product_id` and `valid_from`). |
+| `product_id` | VARCHAR | Natural key of the product. `-1` for the unknown member. |
+| `sku` | VARCHAR | Stock code. |
+| `product_name` | VARCHAR | Product name at this version. |
+| `product_family` | VARCHAR | Product family. |
+| `unit_of_measure` | VARCHAR | How the product is sold. |
+| `is_active` | BOOLEAN | Whether the product is on sale. |
+| `valid_from` | TIMESTAMP | When this version became valid. |
+| `valid_to` | TIMESTAMP | When this version stopped being valid. `9999-12-31` for the current version. |
+| `is_current` | BOOLEAN | TRUE for the current version. |
+
+#### `dim_price` (SCD Type 2)
+
+Grain: one row per list price version of a product on a price list. A price change creates a new row. Built from `snp_cpq__price_list_item`.
+
+| Column | Type | Description |
+|---|---|---|
+| `price_sk` | VARCHAR | Surrogate key of the price version (`price_list_item_id` and `valid_from`). |
+| `price_list_item_id` | VARCHAR | Natural key of the price list item. `-1` for the unknown member. |
+| `price_list_id` | VARCHAR | The price list. |
+| `price_list_name` | VARCHAR | Name of the price list. |
+| `currency` | VARCHAR | Currency of the price list: `GBP`, `EUR`, `USD`, or `Unknown`. |
+| `product_id` | VARCHAR | The product. |
+| `list_price` | DECIMAL(18,2) | List price in the price list's currency for this version. |
+| `previous_list_price` | DECIMAL(18,2) | List price of the previous version. NULL for the first version. |
+| `price_change_pct` | DECIMAL(9,2) | Percentage change from the previous version. NULL for the first version. |
+| `valid_from` | TIMESTAMP | When this price became valid. |
+| `valid_to` | TIMESTAMP | When this price stopped being valid. `9999-12-31` for the current price. |
+| `is_current` | BOOLEAN | TRUE for the current price. |
+
+#### `dim_account` (SCD Type 1)
+
+Grain: one row per account, at its current state. Changes overwrite the row.
+
+| Column | Type | Description |
+|---|---|---|
+| `account_sk` | VARCHAR | Surrogate key of the account. |
+| `account_id` | VARCHAR | Natural key of the account. `-1` for the unknown member. |
+| `account_name` | VARCHAR | Company name. |
+| `industry` | VARCHAR | Industry. |
+| `city` | VARCHAR | City. |
+| `country` | VARCHAR | Country. |
+| `owner_id` | VARCHAR | Account owner (the sales rep's natural key). |
+| `status` | VARCHAR | `Active`, `Inactive` or `Unknown`. |
+
+#### `dim_sales_rep` (SCD Type 1)
+
+Grain: one row per sales rep, at its current state.
+
+| Column | Type | Description |
+|---|---|---|
+| `sales_rep_sk` | VARCHAR | Surrogate key of the sales rep. |
+| `systemuser_id` | VARCHAR | Natural key of the sales rep. `-1` for the unknown member. |
+| `full_name` | VARCHAR | Full name. |
+| `email` | VARCHAR | Work email. |
+| `title` | VARCHAR | Job title. |
+| `region` | VARCHAR | Sales region. |
+| `is_manager` | BOOLEAN | TRUE if the job title is `Sales Manager`. |
+| `is_disabled` | BOOLEAN | Whether the user is disabled. |
+
+#### `dim_date`
+
+Grain: one row per calendar day from 2024-01-01 to 2026-12-31, plus the unknown member. Generated with `dbt_utils.date_spine`.
+
+| Column | Type | Description |
+|---|---|---|
+| `date_key` | INTEGER | Date as `YYYYMMDD`. `-1` for the unknown member. |
+| `full_date` | DATE | The calendar date. NULL for the unknown member. |
+| `day_name` | VARCHAR | Name of the day. |
+| `day_of_week` | BIGINT | ISO day of the week, 1 (Monday) to 7 (Sunday). |
+| `is_weekend` | BOOLEAN | TRUE on Saturday and Sunday. |
+| `iso_week` | BIGINT | ISO week number. |
+| `month_number` | BIGINT | Month number, 1 to 12. |
+| `month_name` | VARCHAR | Name of the month. |
+| `calendar_quarter` | BIGINT | Calendar quarter, 1 to 4. |
+| `calendar_year` | BIGINT | Calendar year. |
+| `fiscal_year` | BIGINT | UK fiscal year, named for the year it ends in. |
+| `fiscal_quarter` | INTEGER | UK fiscal quarter, 1 (April to June) to 4 (January to March). |
+| `fiscal_year_label` | VARCHAR | Fiscal year as text, such as `FY2025`. `Unknown` for the unknown member. |
+
+### Facts
+
+#### `fct_quote_line`
+
+Grain: one row per quote line. Lines are immutable and belong to one quote version, so this is one row per quote line version. Product and price keys point at the version that was valid when the line was created.
+
+| Column | Type | Description |
+|---|---|---|
+| `quote_line_sk` | VARCHAR | Surrogate key of the quote line. |
+| `product_sk` | VARCHAR | Product version valid when the line was created. `-1` if unknown. |
+| `price_sk` | VARCHAR | Price version valid when the line was created. `-1` if unknown. |
+| `account_sk` | VARCHAR | The account the quote is for. `-1` if unknown. |
+| `sales_rep_sk` | VARCHAR | The sales rep who owns the quote. `-1` if unknown. |
+| `quote_date_key` | INTEGER | Date the quote version was raised, as `YYYYMMDD`. `-1` if unknown. |
+| `quote_line_id` | VARCHAR | Quote line ID (degenerate dimension). |
+| `quote_id` | VARCHAR | Quote version ID (degenerate dimension). |
+| `quote_number` | VARCHAR | Quote reference shared across versions. |
+| `quote_version` | INTEGER | Quote version number. |
+| `opportunity_id` | VARCHAR | The deal the quote belongs to. |
+| `quote_status` | VARCHAR | Status of the quote version. |
+| `is_latest_version` | BOOLEAN | TRUE if the quote is the latest version of its quote number. |
+| `currency` | VARCHAR | Currency of the quote. |
+| `quantity` | INTEGER | Quantity. |
+| `list_price` | DECIMAL(18,2) | List price at quote time, in quote currency. |
+| `discount_percent` | DECIMAL(5,2) | Discount on the line, 0 to 100. |
+| `net_price` | DECIMAL(18,2) | Net price in quote currency. |
+| `net_price_gbp` | DECIMAL(19,4) | Net price in GBP, using the deal's exchange rate. |
+| `list_amount` | DECIMAL(18,2) | `quantity` × `list_price`. |
+| `discount_amount` | DECIMAL(19,2) | `list_amount` less `net_price`. |
+| `requires_approval` | BOOLEAN | TRUE if the quote version has a line discount above 20%. |
+
+#### `fct_opportunity`
+
+Grain: one row per opportunity, at its current state. Quote measures roll up every quote version on the deal.
+
+| Column | Type | Description |
+|---|---|---|
+| `opportunity_sk` | VARCHAR | Surrogate key of the opportunity. |
+| `account_sk` | VARCHAR | Account. `-1` if unknown. |
+| `sales_rep_sk` | VARCHAR | Sales rep who owns the deal. `-1` if unknown. |
+| `created_date_key` | INTEGER | Date the deal was created, as `YYYYMMDD`. |
+| `close_date_key` | INTEGER | Date the deal closed, as `YYYYMMDD`. `-1` while open. |
+| `opportunity_id` | VARCHAR | Opportunity ID (degenerate dimension). |
+| `status` | VARCHAR | `Open`, `Won` or `Lost`. |
+| `stage_name` | VARCHAR | Current sales stage. |
+| `currency` | VARCHAR | Transaction currency. |
+| `estimated_value` | DECIMAL(19,4) | Estimated value in transaction currency. |
+| `estimated_value_gbp` | DECIMAL(19,4) | Estimated value in GBP. |
+| `actual_value` | DECIMAL(19,4) | Final value in transaction currency. NULL unless won. |
+| `actual_value_gbp` | DECIMAL(19,4) | Final value in GBP. NULL unless won. |
+| `cycle_days` | BIGINT | Days from creation to close. Won and lost deals only. |
+| `days_open` | BIGINT | Days open as at the data horizon. Open deals only. |
+| `quote_count` | BIGINT | Number of distinct quote numbers on the deal. 0 if none. |
+| `max_quote_version` | INTEGER | Highest quote version on the deal. |
+| `accepted_quote_id` | VARCHAR | The accepted quote version. NULL unless won. |
+| `first_quote_at` | TIMESTAMP | When the first quote version on the deal was created. |
+| `accepted_quote_at` | TIMESTAMP | When the accepted quote version was first recorded as accepted (the earliest `modified_at` at status `Accepted`). |
+| `quote_cycle_days` | BIGINT | Days from the first quote to the accepted quote. Won deals only. |
+
+#### `fct_opportunity_stage_history`
+
+Grain: one row per opportunity per stage entered.
+
+| Column | Type | Description |
+|---|---|---|
+| `opportunity_stage_sk` | VARCHAR | Surrogate key of the opportunity and stage (`opportunity_id` and `stage_number`). |
+| `account_sk` | VARCHAR | Account the deal is for. `-1` if unknown. |
+| `sales_rep_sk` | VARCHAR | Sales rep who owns the deal. `-1` if unknown. |
+| `stage_entered_date_key` | INTEGER | Date the stage was entered, as `YYYYMMDD`. |
+| `opportunity_id` | VARCHAR | Opportunity ID. Joins to `fct_opportunity`. |
+| `stage_name` | VARCHAR | Stage entered. |
+| `stage_number` | INTEGER | Stage order, 1 to 4. |
+| `stage_entered_at` | TIMESTAMP | When the stage was entered. |
+| `stage_exited_at` | TIMESTAMP | When the stage was left. NULL for the current stage. |
+| `days_in_stage` | BIGINT | Whole days spent in the stage. |
+| `is_current_stage` | BOOLEAN | TRUE for the current stage. |
+
+### Snapshots (`snapshots` schema)
+
+The two SCD2 dimensions read from these tables. dbt writes them by replaying one day at a time (see [architecture](architecture.md#gold-layer-dbt-marts)). Both use the timestamp strategy, so a new version is recorded whenever `modified_at` moves forward.
+
+`snp_cpq__product` has these columns: `product_id`, `sku`, `product_name`, `product_family`, `unit_of_measure`, `is_active`, `created_at` and `modified_at`, followed by the four metadata columns below. `snp_cpq__price_list_item` has `price_list_item_id`, `price_list_id`, `product_id`, `list_price`, `created_at` and `modified_at`, followed by the same metadata. The table below describes the columns they share.
+
+| Column | Type | Description |
+|---|---|---|
+| `created_at` | TIMESTAMP | When the record was created, in UTC.
+| `modified_at` | TIMESTAMP | When this version changed in the source. This is the snapshot's `updated_at`. |
+| `dbt_scd_id` | VARCHAR | dbt's row ID: an MD5 hash of the unique key and `dbt_updated_at`. |
+| `dbt_updated_at` | TIMESTAMP | The value used to decide whether a new version was recorded. It equals `modified_at`. |
+| `valid_from` | TIMESTAMP | When this version became valid (renamed from dbt's `dbt_valid_from`). |
+| `valid_to` | TIMESTAMP | When this version stopped being valid, or `9999-12-31` for the current version (renamed from dbt's `dbt_valid_to`). |
+
+The snapshot holds one row per version, so an item that changed twice has three rows.

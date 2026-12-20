@@ -231,3 +231,43 @@ models:
         description: "When the line was created, in UTC."
       - name: modified_at
         description: "When the line last changed, in UTC."
+  - name: int_product__current
+    description: "Latest version of each product as of as_of_date. A view that feeds the product snapshot."
+    columns:
+      - name: product_id
+        description: "Product ID."
+        data_tests:
+          - unique
+          - not_null
+      - name: sku
+        description: "Stock code."
+      - name: product_name
+        description: "Product name."
+      - name: product_family
+        description: "Product family."
+      - name: unit_of_measure
+        description: "How the product is sold."
+      - name: is_active
+        description: "Whether the product is on sale."
+      - name: created_at
+        description: "When the product was created, in UTC."
+      - name: modified_at
+        description: "When the product last changed, in UTC. The snapshot's updated_at."
+  - name: int_price_list_item__current
+    description: "Latest version of each price list item as of as_of_date. A view that feeds the price snapshot."
+    columns:
+      - name: price_list_item_id
+        description: "Price list item ID."
+        data_tests:
+          - unique
+          - not_null
+      - name: price_list_id
+        description: "The price list."
+      - name: product_id
+        description: "The product."
+      - name: list_price
+        description: "Current list price in the price list's currency."
+      - name: created_at
+        description: "When the item was created, in UTC."
+      - name: modified_at
+        description: "When the price last changed, in UTC. The snapshot's updated_at."

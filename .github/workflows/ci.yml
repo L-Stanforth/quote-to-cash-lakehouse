@@ -35,10 +35,13 @@ jobs:
           test -n "$(find data/bronze -name '*.parquet' | head -1)"
 
       - name: SQL lint (sqlfluff)
-        run: uv run sqlfluff lint transform/models transform/tests
+        run: uv run sqlfluff lint transform/models transform/tests transform/snapshots
 
       - name: dbt deps
         run: uv run dbt deps --project-dir transform --profiles-dir transform
 
-      - name: dbt build
-        run: uv run dbt build --project-dir transform --profiles-dir transform
+      # A plain dbt build on an empty warehouse fails the reconciliation tests by design, because
+      # the snapshots have no daily history yet. The backfill takes a snapshot for each day, then
+      # runs the full build and tests as at the last day.
+      - name: Backfill snapshots and build
+        run: uv run q2c-backfill --start 2025-01-01 --end 2025-01-30 --fresh

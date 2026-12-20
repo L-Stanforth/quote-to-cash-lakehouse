@@ -12,10 +12,12 @@ flowchart LR
     end
     CRM --> B[(Bronze<br/>Parquet, partitioned by load_date)]
     CPQ --> B
-    B --> STG[Silver: stg_ models<br/>rename, cast, dedupe]
+    B --> STG[Silver: stg_ views<br/>rename, cast, dedupe, is_latest]
     STG --> INT[Silver: int_ models<br/>business logic]
-    STG --> SNAP[dbt snapshots<br/>SCD2]
-    INT --> MART[Gold: facts + dimensions]
+    STG --> CUR[int_*__current views<br/>latest version as of the day]
+    CUR --> SNAP[(Snapshots<br/>SCD2, one day at a time)]
+    STG --> MART
+    INT --> MART[Gold: star schema<br/>marts]
     SNAP --> MART
     MART --> DASH[Streamlit]
 ```
@@ -26,7 +28,7 @@ flowchart LR
 |---|---|---|---|
 | Bronze | `data/bronze/<system>/<table>/load_date=YYYY-MM-DD/*.parquet` | generator | One partition per table per day, never edited by hand. A rerun replaces that day's partition, so it is idempotent. Every row carries `_loaded_at` and `_batch_id`. |
 | Silver | DuckDB (`data/warehouse.duckdb`) | dbt | One `stg_` model per source table; `int_` models for joins and business rules. |
-| Gold | DuckDB | dbt | Star schema. `dim_product` and `dim_price` are SCD2. |
+| Gold | DuckDB (`marts` schema) | dbt marts, fed by the `snapshots` schema | Star schema. `dim_product` and `dim_price` are SCD2 and read their history from the snapshots. |
 
 ## Silver layer (dbt)
 
@@ -52,7 +54,16 @@ Every model states its grain in a SQL comment, and every model has tests in its 
 
 ## Processing model
 
-The pipeline runs as **daily partitions**. Each run processes bronze up to an `as_of_date` and then takes a dbt snapshot, so a backfill replays history one day at a time. See [ADR 0002](decisions/0002-snapshot-per-day-scd2.md).
+The pipeline runs as **daily partitions**. Each run processes bronze up to an `as_of_date` and then takes a dbt snapshot, so a backfill replays history one day at a time. See [ADR 0002](decisions/0002-snapshot-per-day-scd2.md). `q2c-backfill` does the replay for a date range, then runs the full build and tests as at the last day.
+
+## Gold layer (dbt marts)
+
+The gold layer is a star schema in the `marts` schema. Its shape, and why it is one, is in [ADR 0009](decisions/0009-gold-star-schema.md). Column-level detail is in the [data dictionary](data_dictionary.md#gold-layer).
+
+- **Point-in-time joins.** A fact joins to the dimension version that was valid when the event happened, using `valid_from <= event time < valid_to`. A quote line joins `dim_product` and `dim_price` on the time the line was created, so an old quote keeps the price it was raised at, even after a later repricing. The `assert_fct_quote_line_uses_price_valid_at_quote_time` test checks this against the list price on the line.
+- **SCD2 dimensions** (`dim_product`, `dim_price`) come from the snapshots. Their `valid_to` is `9999-12-31` for the current version rather than `NULL`, so a range join needs no `COALESCE`. **SCD1 dimensions** (`dim_account`, `dim_sales_rep`) keep only the current state.
+- **Unknown members.** Each dimension has a row with key `-1`, and facts point there when a lookup fails. Facts never hold a NULL key, and the `relationships` tests check every key against its dimension.
+- **Snapshot replay.** A dbt snapshot only sees the data as it is on the day it runs, so a single build cannot capture history ([ADR 0002](decisions/0002-snapshot-per-day-scd2.md)). `q2c-backfill` therefore builds the snapshot inputs with `as_of_date` set to each day in turn, takes that day's snapshot, and then runs one full `dbt build` as at the last day. Two reconciliation tests rebuild the history straight from staging and compare it with the snapshots, so a broken replay fails the build. A plain `dbt build` on an empty warehouse therefore fails those two tests, by design.
 
 ## Generator
 

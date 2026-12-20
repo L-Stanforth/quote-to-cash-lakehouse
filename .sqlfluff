@@ -9,6 +9,8 @@ exclude_rules = LT05
 [sqlfluff:templater:jinja]
 apply_dbt_builtins = True
 load_macros_from_path = transform/macros
+# Lint-only stubs for package macros (dbt_utils.*), see tools/sqlfluff_libs/.
+library_path = tools/sqlfluff_libs
 
 [sqlfluff:rules:capitalisation.keywords]
 capitalisation_policy = upper
