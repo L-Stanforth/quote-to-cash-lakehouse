@@ -87,6 +87,27 @@ def test_rewriting_a_partition_replaces_it(tmp_path) -> None:
     assert len(list(path.parent.glob("*.parquet"))) == 1
 
 
+def test_failed_rewrite_keeps_the_previous_partition(tmp_path, monkeypatch) -> None:
+    """A crash mid-write must not leave the day missing, or dbt would build with a hole."""
+    path = write_partition(_products(3), tmp_path, "cpq", "product", LOAD_DATE, seed=42)
+
+    def crash(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("q2c.ingest.bronze.pq.write_table", crash)
+    with pytest.raises(OSError, match="disk full"):
+        write_partition(_products(2), tmp_path, "cpq", "product", LOAD_DATE, seed=42)
+    assert pq.read_table(path).num_rows == 3
+
+
+def test_rewrite_removes_other_files_in_the_partition(tmp_path) -> None:
+    path = write_partition(_products(3), tmp_path, "cpq", "product", LOAD_DATE, seed=42)
+    stray = path.with_name("part-1.parquet")
+    stray.write_bytes(path.read_bytes())
+    write_partition(_products(2), tmp_path, "cpq", "product", LOAD_DATE, seed=42)
+    assert list(path.parent.glob("*.parquet")) == [path]
+
+
 def test_empty_batch_replaces_partition_with_schema_only_file(tmp_path) -> None:
     """An empty day writes a zero-row file, so readers always find the full schema."""
     write_partition(_products(), tmp_path, "cpq", "product", LOAD_DATE, seed=42)

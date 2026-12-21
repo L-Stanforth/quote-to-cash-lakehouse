@@ -15,7 +15,7 @@ I work with CPQ and CRM systems day to day, so I built the pipeline I'd want beh
 | **Medallion architecture** (bronze, silver, gold) | Raw Parquet change events, version-grain dbt staging, and gold marts. [Architecture](docs/architecture.md) |
 | **Dimensional modelling** | A star schema with three facts and five conformed dimensions, surrogate keys, unknown members and stated grains. [ADR 0009](docs/decisions/0009-gold-star-schema.md) |
 | **SCD Type 2 and point-in-time joins** | Product and price history from dbt snapshots, joined to the version valid when each quote was raised. [ADR 0002](docs/decisions/0002-snapshot-per-day-scd2.md) |
-| **Idempotent, incremental pipelines** | Daily partitions that replace rather than append, a deterministic generator, and reruns that give identical results. [ADR 0003](docs/decisions/0003-deterministic-replay-generator.md) |
+| **Idempotent, incremental pipelines** | Daily partitions that replace rather than append, a deterministic generator, and reruns of a day that give identical results. [ADR 0003](docs/decisions/0003-deterministic-replay-generator.md) |
 | **Orchestration** | Dagster software-defined assets with daily partitions, single-run backfills, dbt tests as asset checks, and a schedule. [ADR 0010](docs/decisions/0010-dagster-orchestration.md) |
 | **Data quality** | 241 dbt tests, including business rules and SCD2 integrity, proved against a deliberately dirty dataset. [Below](#data-quality-proved-not-assumed) |
 | **Software engineering** | 91 pytest tests, ruff and sqlfluff, a schema contract every bronze batch must match, and GitHub Actions CI that builds the warehouse end to end. |

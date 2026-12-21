@@ -93,11 +93,6 @@ def write_partition(
     conformed = conform(data, system, table)
     target_dir = partition_dir(root, system, table, load_date)
 
-    # Clear the partition first so a rerun replaces it rather than adding to it.
-    if target_dir.exists():
-        for old in target_dir.glob("*.parquet"):
-            old.unlink()
-
     n = conformed.num_rows
     with_meta = conformed.append_column(
         "_loaded_at", pa.array([loaded_at(load_date)] * n, type=pa.timestamp("us", tz="UTC"))
@@ -111,5 +106,10 @@ def write_partition(
     # that a reader could pick up.
     pq.write_table(with_meta, tmp)
     tmp.replace(target)
+    # Only once the new file is in place, drop any other file so a rerun replaces the
+    # partition rather than adding to it. A crash before this point keeps the old data.
+    for old in target_dir.glob("*.parquet"):
+        if old != target:
+            old.unlink()
     logger.debug("Wrote %d rows to %s", n, target)
     return target

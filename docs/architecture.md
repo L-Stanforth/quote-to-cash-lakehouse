@@ -43,7 +43,7 @@ flowchart LR
 
 | Layer | Storage | Built by | Rules |
 |---|---|---|---|
-| Bronze | `data/bronze/<system>/<table>/load_date=YYYY-MM-DD/*.parquet` | Generator | Raw and never edited, one partition per table per day. A rerun replaces that day's partition rather than appending, so it's idempotent. Every row carries `_loaded_at` and `_batch_id`, and the writer enforces a column contract. |
+| Bronze | `data/bronze/<system>/<table>/load_date=YYYY-MM-DD/*.parquet` | Generator | Raw and never edited, one partition per table per day. A rerun replaces that day's partition rather than appending, so rerunning a day with the same seed is idempotent. The new file is in place before old files are removed, so a crash never leaves a day missing. A run over a shorter range or with another seed leaves the other days in place, so clear `data/bronze` first when changing either. Every row carries `_loaded_at` and `_batch_id`, and the writer enforces a column contract. |
 | Silver | DuckDB (`staging` and `intermediate` schemas) | dbt | One `stg_` model per source table, keeping every version of every row. `int_` models hold joins and business rules. |
 | Gold | DuckDB (`snapshots` and `marts` schemas) | dbt snapshots and marts | A star schema. `dim_product` and `dim_price` are SCD2, built from the snapshots. |
 
