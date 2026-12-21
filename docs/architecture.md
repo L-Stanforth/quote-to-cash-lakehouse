@@ -43,7 +43,7 @@ flowchart LR
 
 | Layer | Storage | Built by | Rules |
 |---|---|---|---|
-| Bronze | `data/bronze/<system>/<table>/load_date=YYYY-MM-DD/*.parquet` | Generator | Raw and never edited, one partition per table per day. A rerun replaces that day's partition rather than appending, so it's idempotent. Every row carries `_loaded_at` and `_batch_id`, and the writer enforces a column contract. |
+| Bronze | `data/bronze/<system>/<table>/load_date=YYYY-MM-DD/*.parquet` | Generator | Raw and never edited, one partition per table per day. A rerun replaces that day's partition rather than appending, so rerunning a day with the same seed is idempotent. The new file is in place before old files are removed, so a crash never leaves a day missing. A run over a shorter range or with another seed leaves the other days in place, so clear `data/bronze` first when changing either. Every row carries `_loaded_at` and `_batch_id`, and the writer enforces a column contract. |
 | Silver | DuckDB (`staging` and `intermediate` schemas) | dbt | One `stg_` model per source table, keeping every version of every row. `int_` models hold joins and business rules. |
 | Gold | DuckDB (`snapshots` and `marts` schemas) | dbt snapshots and marts | A star schema. `dim_product` and `dim_price` are SCD2, built from the snapshots. |
 
@@ -190,7 +190,7 @@ Quality is checked at four levels, and CI runs all of them on every push to `mai
 | Code style | ruff, sqlfluff (DuckDB dialect) | Python and SQL follow one style. |
 | Unit tests | pytest (91 tests) | The generator's business rules and determinism, the bronze contract, the backfill runner, the dashboard metrics against hand-calculated answers, and a short end-to-end Dagster run. |
 | Data tests | dbt (241 tests) | Keys are unique and not null, foreign keys resolve, statuses are valid, business rules hold (discount approvals, one accepted quote per won deal, net = qty × list × (1 − discount)), SCD2 history is contiguous with one current row, and the snapshots match history rebuilt from staging. |
-| Pipeline | `q2c-backfill`, `dagster definitions validate` | A 30-day dataset builds end to end, and every Dagster asset, check and schedule loads. |
+| Pipeline | `q2c-backfill`, `dagster definitions validate` | A 59-day dataset builds end to end, including quotes priced on a superseded list price, and every Dagster asset, check and schedule loads. |
 
 The dirty dataset is the proof that the data tests work: it fails exactly the four `not_null` tests it should (see the README).
 
