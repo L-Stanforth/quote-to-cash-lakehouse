@@ -617,7 +617,7 @@ Grain: one row per sales rep, at its current state.
 
 #### `dim_date`
 
-Grain: one row per calendar day from 01/01/2024 to 31/12/2026, plus the unknown member. Generated with `dbt_utils.date_spine`.
+Grain: one row per calendar day from 01/01/2024 to 31/12/2030, plus the unknown member. Generated with `dbt_utils.date_spine`.
 
 | Column | Type | Description |
 |---|---|---|
