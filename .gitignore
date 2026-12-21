@@ -17,6 +17,13 @@ htmlcov/
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Claude Code local settings
+.claude/settings.local.json
 
 # Local data (bronze Parquet, DuckDB warehouse)
 data/*
