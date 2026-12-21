@@ -17,10 +17,11 @@ vars:
   # normal run reads everything that has been loaded.
   as_of_date: "9999-12-31"
 
-  # Range of dim_date, both ends inclusive. Facts only join to dates inside it, and anything
-  # outside falls back to the unknown member, so widen it if the generated data runs past it.
+  # Range of dim_date, both ends inclusive. Only a NULL date maps to the unknown member (-1).
+  # A fact date outside this range fails the date relationship tests, so move the end forward
+  # before the data reaches it (ADR 0010).
   date_spine_start: "2024-01-01"
-  date_spine_end: "2026-12-31"
+  date_spine_end: "2030-12-31"
 
 models:
   q2c:

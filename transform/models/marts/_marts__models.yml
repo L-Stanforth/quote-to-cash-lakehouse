@@ -174,7 +174,7 @@ models:
       - name: is_disabled
         description: "Whether the user is disabled."
   - name: dim_date
-    description: "Date dimension, one row per day from 2024-01-01 to 2026-12-31 plus an unknown member (-1). Fiscal year is the UK April to March year, named for the year it ends in (FY2025 is April 2024 to March 2025)."
+    description: "Date dimension, one row per day from 2024-01-01 to 2030-12-31 plus an unknown member (-1). Fiscal year is the UK April to March year, named for the year it ends in (FY2025 is April 2024 to March 2025)."
     columns:
       - name: date_key
         description: "Date as an integer, YYYYMMDD. -1 for the unknown member."
