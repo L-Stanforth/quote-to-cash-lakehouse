@@ -43,11 +43,12 @@ jobs:
       - name: Unit tests
         run: uv run pytest
 
-      # 30 days so the dataset includes quotes (the first lands on 16 January) and the
-      # business-rule tests have real rows to check.
+      # 59 days so the dataset includes quotes (the first lands on 16 January) and the
+      # February repricings land after them: at seed 42, 10 of 320 quote lines are priced on a
+      # superseded list price, so the point-in-time price join is really tested.
       - name: Generate a small seeded dataset
         run: |
-          uv run q2c-generate --start 2025-01-01 --days 30 --seed 42 --output data/bronze
+          uv run q2c-generate --start 2025-01-01 --days 59 --seed 42 --output data/bronze
           test -n "$(find data/bronze -name '*.parquet' | head -1)"
 
       - name: SQL lint (sqlfluff)
@@ -57,7 +58,7 @@ jobs:
       # the snapshots have no daily history yet. The backfill takes a snapshot for each day, then
       # runs the full build and tests as at the last day.
       - name: Backfill snapshots and build
-        run: uv run q2c-backfill --start 2025-01-01 --end 2025-01-30 --fresh
+        run: uv run q2c-backfill --start 2025-01-01 --end 2025-02-28 --fresh
 
       # Loads every asset, check and schedule the way `dagster dev` would, without running them.
       # It uses the repo's dagster_home, so the pool limit in dagster.yaml is the one tested.

@@ -190,7 +190,7 @@ Quality is checked at four levels, and CI runs all of them on every push to `mai
 | Code style | ruff, sqlfluff (DuckDB dialect) | Python and SQL follow one style. |
 | Unit tests | pytest (91 tests) | The generator's business rules and determinism, the bronze contract, the backfill runner, the dashboard metrics against hand-calculated answers, and a short end-to-end Dagster run. |
 | Data tests | dbt (241 tests) | Keys are unique and not null, foreign keys resolve, statuses are valid, business rules hold (discount approvals, one accepted quote per won deal, net = qty × list × (1 − discount)), SCD2 history is contiguous with one current row, and the snapshots match history rebuilt from staging. |
-| Pipeline | `q2c-backfill`, `dagster definitions validate` | A 30-day dataset builds end to end, and every Dagster asset, check and schedule loads. |
+| Pipeline | `q2c-backfill`, `dagster definitions validate` | A 59-day dataset builds end to end, including quotes priced on a superseded list price, and every Dagster asset, check and schedule loads. |
 
 The dirty dataset is the proof that the data tests work: it fails exactly the four `not_null` tests it should (see the README).
 

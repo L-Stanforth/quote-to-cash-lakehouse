@@ -100,11 +100,11 @@ uv run ruff check .
 uv run ruff format --check .
 uv run sqlfluff lint transform/models transform/tests transform/snapshots
 uv run pytest
-uv run q2c-backfill --start 2025-01-01 --end 2025-01-30 --fresh
+uv run q2c-backfill --start 2025-01-01 --end 2025-02-28 --fresh
 DAGSTER_HOME="$PWD/dagster_home" uv run dagster definitions validate -m q2c.orchestration.definitions
 ```
 
-These are the same steps CI runs on every push to `main` and every pull request (`.github/workflows/ci.yml`), after generating a 30-day dataset. `pytest` takes about a minute, because it includes a short end-to-end Dagster run in temporary folders.
+These are the same steps CI runs on every push to `main` and every pull request (`.github/workflows/ci.yml`), after generating a 59-day dataset (`--days 59`), long enough for some quotes to use a superseded price. `pytest` takes about a minute, because it includes a short end-to-end Dagster run in temporary folders.
 
 ## Common problems
 
