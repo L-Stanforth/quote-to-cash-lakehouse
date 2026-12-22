@@ -6,7 +6,9 @@ It generates realistic synthetic source data, lands it in a **medallion lakehous
 
 I work with CPQ and CRM systems day to day, so I built the pipeline I'd want behind them, using open-source tools that run on a laptop, chosen so each piece has a clear Azure equivalent.
 
-![The dashboard: win rate, average discount, open pipeline, quote cycle time and price change impact, with period and region filters](docs/images/dashboard.jpg)
+**[Open the live dashboard](https://quote-to-cash-lakehouse.streamlit.app)**. It's on free hosting, so if it's asleep, click the button to wake it and give it a minute.
+
+[![The dashboard: win rate, average discount, open pipeline, quote cycle time and price change impact, with period and region filters](docs/images/dashboard.jpg)](https://quote-to-cash-lakehouse.streamlit.app)
 
 ## What it demonstrates
 

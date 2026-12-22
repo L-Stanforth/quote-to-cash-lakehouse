@@ -106,13 +106,13 @@ Then open http://localhost:8501. It needs a built warehouse. The server binds to
 
 ## Host the dashboard
 
-The dashboard can run on [Streamlit Community Cloud](https://docs.streamlit.io/deploy/streamlit-community-cloud) from this repo. It reads `demo/warehouse.duckdb`, a small export of the gold tables, so nothing has to be built there. After a new full build, refresh the export and commit it:
+The [live dashboard](https://quote-to-cash-lakehouse.streamlit.app) runs on [Streamlit Community Cloud](https://docs.streamlit.io/deploy/streamlit-community-cloud), which is free, from this repo's `main` branch. It reads `demo/warehouse.duckdb`, a small export of the gold tables, so nothing has to be built there. After a new full build, refresh the export and commit it:
 
 ```bash
 uv run python tools/export_demo.py
 ```
 
-When creating the app, choose this repo and `main`, set the main file to `dashboard/app.py` and Python to 3.12, and add this line under **Advanced settings → Secrets**. It isn't secret, but Streamlit exposes it to the app as an environment variable:
+To set it up from scratch, choose this repo and `main`, set the main file to `dashboard/app.py` and Python to 3.12, and add this line under **Advanced settings → Secrets**. It isn't secret, but Streamlit exposes it to the app as an environment variable:
 
 ```toml
 Q2C_WAREHOUSE_PATH = "demo/warehouse.duckdb"

@@ -53,3 +53,5 @@ DuckDB allows one process to have the file open for writing. A dashboard that ho
 ## Addendum (22/12/2026)
 
 The pipeline now builds in a copy and swaps it in, so it no longer locks the dashboard out. The short-lived connections stay, because they're how a reader picks up the new file. See [ADR 0013](0013-write-audit-publish.md).
+
+The dashboard is also [hosted publicly](https://quote-to-cash-lakehouse.streamlit.app) now. It reads a small gold-only export of the synthetic data, so the pipeline and the warehouse stay local.
