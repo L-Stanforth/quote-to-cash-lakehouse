@@ -39,7 +39,8 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
 
-      # Includes the Dagster end-to-end test, which uses its own temporary DAGSTER_HOME and paths.
+      # Includes a dirty-data build that must fail exactly the right dbt tests, and a Dagster
+      # end-to-end run with a failed night. Both use their own temporary folders.
       - name: Unit tests
         run: uv run pytest
 

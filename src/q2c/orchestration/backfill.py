@@ -3,11 +3,14 @@
 dbt snapshots only see the state of the data when they run (ADR 0002). So for each day
 D in order, I rebuild just the snapshots and the models upstream of them with
 ``as_of_date = D``, then finish with one full ``dbt build`` (models and tests) as at
-the last day. Dagster's daily partitions will call :func:`snapshot_day` in the same way.
+the last day. Dagster uses the same :func:`replay_snapshots`.
 
 I parse the dbt project once and reuse the manifest for every day. dbt otherwise
 reparses the whole project whenever ``--vars`` changes, which roughly doubles the cost of
 each day. Vars are still applied, because model SQL is compiled at run time.
+
+It all happens in a copy of the warehouse, which replaces the live file only if every
+step succeeds (see :mod:`q2c.orchestration.publish`).
 """
 
 from __future__ import annotations
@@ -21,6 +24,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from q2c.orchestration.publish import publish_on_success
 
 if TYPE_CHECKING:
     from dbt.cli.main import dbtRunner
@@ -45,8 +50,8 @@ def pin_data_paths(root: Path = _REPO_ROOT) -> dict[str, Path]:
     """Make the warehouse and bronze paths absolute and export them for dbt.
 
     dbt resolves the relative defaults in its profile and sources against the current
-    directory. Pinning them to the repo root means ``--fresh`` deletes, and dbt builds
-    into, the same file wherever the command is run from.
+    directory. Pinning them to the repo root means the same file is built and replaced
+    wherever the command is run from.
     """
     pinned: dict[str, Path] = {}
     for name, default in PATH_DEFAULTS.items():
@@ -113,10 +118,17 @@ class DbtInvoker:
 
     def __call__(self, args: list[str]) -> None:
         """Run one dbt command, e.g. ``["build", "--select", "x"]``."""
+        from dbt.adapters.duckdb.connections import DuckDBConnectionManager
+
         self._ensure_ready()
         if self._runner is None:  # pragma: no cover - _ensure_ready always sets it
             raise DbtCommandError("dbt runner was not initialised")
-        result = self._runner.invoke([*args, *self.settings.base_args()])
+        try:
+            result = self._runner.invoke([*args, *self.settings.base_args()])
+        finally:
+            # In-process, dbt-duckdb keeps the file open after a command. Close it so every
+            # write is in the file before it's published.
+            DuckDBConnectionManager.close_all_connections()
         self._check(result, args)
 
 
@@ -149,6 +161,14 @@ def snapshot_day(invoke: Invoke, day: date) -> None:
     )
 
 
+def replay_snapshots(invoke: Invoke, days: Sequence[date]) -> None:
+    """Take the snapshot for each day in order."""
+    for index, day in enumerate(days, start=1):
+        snapshot_day(invoke, day)
+        if index == 1 or index % 30 == 0 or index == len(days):
+            logger.info("Snapshotted %s (%d/%d)", day, index, len(days))
+
+
 def final_build(invoke: Invoke, as_of: date) -> None:
     """Build and test everything as at ``as_of``."""
     invoke(["build", "--vars", as_of_vars(as_of)])
@@ -170,32 +190,23 @@ def backfill(
     invoke: Invoke | None = None,
     *,
     fresh: bool = False,
-    run_final_build: bool = True,
     warehouse: Path | None = None,
 ) -> BackfillSummary:
     """Replay snapshots for every day from ``start`` to ``end``, then build everything.
 
-    With ``fresh=True`` the DuckDB warehouse file is deleted first, so the snapshots
-    start empty. Without it, replaying days that were already captured is harmless:
-    a snapshot only records a version whose ``modified_at`` is newer than the one it has.
+    The result is published only if every step succeeds. With ``fresh=True`` the build
+    starts from an empty warehouse, so the snapshots start empty. Without it, replaying days
+    that were already captured is harmless: a snapshot only records a version whose
+    ``modified_at`` is newer than the one it has.
     """
     days = list(daterange(start, end))
     invoke = invoke or DbtInvoker()
     if warehouse is None:
         warehouse = pin_data_paths()["Q2C_WAREHOUSE_PATH"]
 
-    if fresh:
-        for path in (warehouse, warehouse.with_name(warehouse.name + ".wal")):
-            if path.exists():
-                logger.info("Removing %s for a fresh backfill", path)
-                path.unlink()
-
     began = time.perf_counter()
-    for index, day in enumerate(days, start=1):
-        snapshot_day(invoke, day)
-        if index == 1 or index % 30 == 0 or index == len(days):
-            logger.info("Snapshotted %s (%d/%d)", day, index, len(days))
-    if run_final_build:
+    with publish_on_success(warehouse, fresh=fresh):
+        replay_snapshots(invoke, days)
         logger.info("Final build as at %s", end)
         final_build(invoke, end)
 
@@ -213,10 +224,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--start", type=date.fromisoformat, required=True, help="First day.")
     parser.add_argument("--end", type=date.fromisoformat, required=True, help="Last day.")
     parser.add_argument(
-        "--fresh", action="store_true", help="Delete the warehouse first, so snapshots start empty."
-    )
-    parser.add_argument(
-        "--skip-final-build", action="store_true", help="Only take the daily snapshots."
+        "--fresh",
+        action="store_true",
+        help="Start from an empty warehouse, replacing the current one if the build passes.",
     )
     return parser
 
@@ -226,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     args = build_parser().parse_args(argv)
     try:
-        backfill(args.start, args.end, fresh=args.fresh, run_final_build=not args.skip_final_build)
+        backfill(args.start, args.end, fresh=args.fresh)
     except (DbtCommandError, ValueError) as exc:
         logger.error("%s", exc)
         return 1

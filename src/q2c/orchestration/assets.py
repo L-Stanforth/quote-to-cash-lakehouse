@@ -10,19 +10,18 @@ Two asset definitions, both partitioned by day:
 
 Both use ``BackfillPolicy.single_run()``, so a backfill of many days runs as one Dagster
 run over a partition range rather than hundreds of runs. For a range, I replay the
-daily snapshots for all but the last day with ``q2c-backfill`` (fast, one dbt parse),
+daily snapshots for all but the last day the way ``q2c-backfill`` does (one dbt parse),
 then run a full ``dbt build`` as at the last day through dagster-dbt, so every model
 and test reports back to Dagster. For a single day, it's just that final build.
 
 Snapshots must run in date order, so the dbt asset refuses to start unless the day
-before its first day has already been processed (see ``require_previous_day``).
+before its first day has already been processed (see ``missing_previous_day``). A day
+counts as processed only once its build has passed every test and been published.
 """
 
 # No `from __future__ import annotations` here: Dagster inspects the real type of the
 # `context` parameter at import time, and string annotations break that check.
 import os
-import subprocess
-import sys
 from collections.abc import Iterator, Mapping
 from datetime import date, timedelta
 from pathlib import Path
@@ -36,13 +35,21 @@ from dagster import (
     DailyPartitionsDefinition,
     Failure,
     MaterializeResult,
+    Output,
     multi_asset,
 )
 from dagster_dbt import DagsterDbtTranslator, DbtCliResource, DbtProject, dbt_assets
 
 from q2c.generator import generate
 from q2c.ingest.schemas import SOURCE_SCHEMAS
-from q2c.orchestration.backfill import as_of_vars, pin_data_paths
+from q2c.orchestration.backfill import (
+    DbtInvoker,
+    as_of_vars,
+    daterange,
+    pin_data_paths,
+    replay_snapshots,
+)
+from q2c.orchestration.publish import publish_on_success
 
 # The simulation's day one. The generator always replays from here (ADR 0003).
 PIPELINE_START = date(2025, 1, 1)
@@ -68,7 +75,7 @@ if not dbt_project.manifest_path.exists():
     dbt_project.preparer.prepare(dbt_project)
 
 
-# The asset whose partitions record which days have been snapshotted.
+# The asset whose partitions record which days have been snapshotted and published.
 SNAPSHOT_MARKER = AssetKey(["snapshots", "snp_cpq__price_list_item"])
 
 
@@ -153,28 +160,6 @@ class LayeredDbtTranslator(DagsterDbtTranslator):
         return fqn[1] if len(fqn) > 2 else super().get_group_name(dbt_resource_props)
 
 
-def replay_snapshots(first: date, last: date) -> None:
-    """Take the daily snapshots from ``first`` to ``last`` in a separate process.
-
-    I run this in its own process so its DuckDB connection is fully closed before the
-    dagster-dbt build opens the warehouse. DuckDB allows one writer process at a time.
-    """
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "q2c.orchestration.backfill",
-            "--start",
-            first.isoformat(),
-            "--end",
-            last.isoformat(),
-            "--skip-final-build",
-        ],
-        check=True,
-        env=os.environ.copy(),
-    )
-
-
 @dbt_assets(
     manifest=dbt_project.manifest_path,
     project=dbt_project,
@@ -185,6 +170,16 @@ def replay_snapshots(first: date, last: date) -> None:
 )
 def warehouse_dbt_assets(context: AssetExecutionContext, dbt: DbtCliResource) -> Iterator[Any]:
     """Build the warehouse as at the last day of this run's partition range."""
+    if (
+        context.selected_asset_keys != warehouse_dbt_assets.keys
+        or context.selected_asset_check_keys != warehouse_dbt_assets.check_keys
+    ):
+        raise Failure(
+            description=(
+                "The warehouse is published as a whole, so select every dbt asset and check. "
+                "To rebuild a single model while developing, run dbt directly."
+            )
+        )
     first, last = partition_dates(context)
     gap = missing_previous_day(first, context.instance.get_materialized_partitions(SNAPSHOT_MARKER))
     if gap is not None:
@@ -196,7 +191,19 @@ def warehouse_dbt_assets(context: AssetExecutionContext, dbt: DbtCliResource) ->
             ),
             metadata={"missing_day": gap.isoformat(), "requested_first_day": first.isoformat()},
         )
-    if first < last:
-        context.log.info("Replaying snapshots %s to %s", first, last - timedelta(days=1))
-        replay_snapshots(first, last - timedelta(days=1))
-    yield from dbt.cli(["build", "--vars", as_of_vars(last)], context=context).stream()
+    # An Output marks its asset as materialised, so I hold them all back until the build is
+    # published. If a failed build marked its day as processed, the next night would snapshot
+    # over a day the live warehouse never got. Test results are reported either way.
+    events: list[Any] = []
+    try:
+        with publish_on_success(_PATHS["Q2C_WAREHOUSE_PATH"]):
+            if first < last:
+                context.log.info("Replaying snapshots %s to %s", first, last - timedelta(days=1))
+                replay_snapshots(DbtInvoker(), list(daterange(first, last - timedelta(days=1))))
+            build = dbt.cli(["build", "--vars", as_of_vars(last)], context=context)
+            for event in build.stream():
+                events.append(event)
+    except Exception:
+        yield from (event for event in events if not isinstance(event, Output))
+        raise
+    yield from events

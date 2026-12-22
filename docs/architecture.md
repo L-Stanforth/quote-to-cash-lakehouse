@@ -165,11 +165,12 @@ flowchart LR
 
 - **Assets, not tasks.** Each bronze table, dbt model and snapshot is an asset, so Dagster knows what depends on what and what's stale. The bronze tables use the same keys as the dbt sources (`["crm", "account"]`), so one lineage graph runs from the generator to the marts. dbt tests become asset checks, so a failing test shows against the asset it belongs to.
 - **Daily partitions map to `as_of_date`.** A partition is one day, and building partition `D` sets `as_of_date` to `D`.
-- **Single-run backfill.** A range of days is one Dagster run, not one run per day. The warehouse asset replays the snapshots for all but the last day in a separate process (so DuckDB is closed before dagster-dbt opens it), then builds as at the last day, with every model and test reporting back.
+- **Single-run backfill.** A range of days is one Dagster run, not one run per day. The warehouse asset replays the snapshots for all but the last day, then builds as at the last day, with every model and test reporting back.
 - **One writer.** Every asset that writes to bronze or the warehouse is in the `duckdb_warehouse` pool, which `dagster_home/dagster.yaml` limits to one. A scheduled run and a manual backfill can't write at the same time.
-- **Ordering guard.** Before building, the dbt asset confirms that the previous day has been processed (a plain check in its code, not a Dagster asset check). If it hasn't, the run fails and names the missing day, rather than leaving a permanent hole in the SCD2 history. Backfilling the gap as one range fixes it.
+- **Write-audit-publish.** Each run builds and tests a private copy of the warehouse, and renames it over the live file only if everything passes ([ADR 0013](decisions/0013-write-audit-publish.md)). Readers never see a failed or half-finished build. The warehouse is published as a whole, so Dagster refuses a run that selects only some of the dbt assets or skips their checks.
+- **Ordering guard.** Before building, the dbt asset confirms that the previous day has been processed, meaning built, tested and published (a plain check in its code, not a Dagster asset check). If it hasn't, the run fails and names the missing day, rather than leaving a permanent hole in the SCD2 history. Backfilling the gap as one range fixes it.
 - **Schedule.** `daily_pipeline_schedule` runs at 02:00 UTC for the previous day. It ships switched off, so history is backfilled first.
-- **Failure behaviour.** If a snapshot replay fails, the run stops before the final build, and rerunning is safe because a snapshot only records versions that are new. If a dbt test fails in the final build, the run fails and the check shows red, but the tables rebuilt before it stay in place. Write-audit-publish would fix that, and it's the next improvement I'd make.
+- **Failure behaviour.** If a snapshot replay or a dbt test fails, the run fails, the check shows red, and the live warehouse and its history stay exactly as they were. The day isn't marked as processed, so the next night is refused until the failed day is rerun. The rejected build is kept in `data/build/` for debugging.
 
 ## Serving (Streamlit dashboard)
 
@@ -177,7 +178,7 @@ The dashboard reads the `marts` schema only. It never touches bronze, silver or 
 
 - **Metrics and presentation are separate.** `src/q2c/dashboard/metrics.py` holds every definition as one SQL query per metric, each returning a Polars DataFrame. `dashboard/app.py` only lays out the filters, tiles and charts. A number that's wrong is wrong in one place, and every metric is unit-tested against a small hand-built fixture. The definitions are in the [data dictionary](data_dictionary.md#dashboard-metrics).
 - **Live queries over the star schema.** Filters are bound as query parameters, and the metrics slice the facts by the shared dimensions at read time, the way Power BI does over a star schema.
-- **Short-lived, read-only connections.** DuckDB allows one writer at a time, so each query opens a read-only connection and closes it straight away. A pipeline run is never blocked by an idle dashboard. If the file is locked or the gold tables aren't built, the page says so instead of failing.
+- **Short-lived, read-only connections.** DuckDB allows one writer at a time, so each query opens a read-only connection and closes it straight away. The pipeline swaps in a finished file, so a run doesn't lock the dashboard out, and the next query picks up the new build. If something else has locked the file, or the gold tables aren't built, the page says so instead of failing.
 - **Cached results.** Results are cached for five minutes, keyed on the warehouse path, its last-modified time and the filters, so a rebuild shows on the next page load.
 - **Local only.** `.streamlit/config.toml` binds the server to localhost and turns off Streamlit's usage statistics.
 
@@ -188,11 +189,11 @@ Quality is checked at four levels, and CI runs all of them on every push to `mai
 | Level | Tool | What it proves |
 |---|---|---|
 | Code style | ruff, sqlfluff (DuckDB dialect) | Python and SQL follow one style. |
-| Unit tests | pytest (91 tests) | The generator's business rules and determinism, the bronze contract, the backfill runner, the dashboard metrics against hand-calculated answers, and a short end-to-end Dagster run. |
+| Unit tests | pytest (104 tests) | The generator's business rules and determinism, the bronze contract, the backfill runner, publishing only builds that pass, the dashboard metrics against hand-calculated answers, a dirty dataset failing exactly the tests it should, and a short end-to-end Dagster run with a failed night. |
 | Data tests | dbt (241 tests) | Keys are unique and not null, foreign keys resolve, statuses are valid, business rules hold (discount approvals, one accepted quote per won deal, net = qty × list × (1 − discount)), SCD2 history is contiguous with one current row, and the snapshots match history rebuilt from staging. |
 | Pipeline | `q2c-backfill`, `dagster definitions validate` | A 59-day dataset builds end to end, including quotes priced on a superseded list price, and every Dagster asset, check and schedule loads. |
 
-The dirty dataset is the proof that the data tests work: it fails exactly the four `not_null` tests it should (see the README).
+The dirty dataset is the proof that the data tests work: it fails exactly the four `not_null` tests it should (see the README), and a pytest test checks that on every push.
 
 ## From laptop to cloud
 

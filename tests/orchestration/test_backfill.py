@@ -1,7 +1,10 @@
 """Unit tests for the daily replay runner (dbt itself is faked out)."""
 
+import os
 from datetime import date
+from pathlib import Path
 
+import duckdb
 import pytest
 
 from q2c.orchestration.backfill import (
@@ -16,7 +19,7 @@ from q2c.orchestration.backfill import (
 
 
 class FakeInvoke:
-    """Records dbt commands instead of running them."""
+    """Records dbt commands instead of running them, and writes a row as dbt would."""
 
     def __init__(self, fail_on: int | None = None) -> None:
         self.calls: list[list[str]] = []
@@ -26,6 +29,7 @@ class FakeInvoke:
         self.calls.append(args)
         if self.fail_on is not None and len(self.calls) == self.fail_on:
             raise DbtCommandError("boom")
+        write(Path(os.environ["Q2C_WAREHOUSE_PATH"]), "dbt")
 
 
 def test_daterange_is_inclusive() -> None:
@@ -60,39 +64,39 @@ def test_backfill_snapshots_each_day_in_order_then_builds(tmp_path) -> None:
     assert final == ["build", "--vars", "{as_of_date: '2025-01-03'}"]
 
 
-def test_skip_final_build(tmp_path) -> None:
-    invoke = FakeInvoke()
-    backfill(
-        date(2025, 1, 1),
-        date(2025, 1, 2),
-        invoke,
-        run_final_build=False,
-        warehouse=tmp_path / "w.duckdb",
-    )
-    assert len(invoke.calls) == 2
+def write(warehouse: Path, note: str) -> None:
+    with duckdb.connect(str(warehouse)) as con:
+        con.execute("CREATE TABLE IF NOT EXISTS notes (note VARCHAR)")
+        con.execute("INSERT INTO notes VALUES (?)", [note])
 
 
-def test_fresh_removes_warehouse_and_wal(tmp_path) -> None:
+def notes(warehouse: Path) -> list[str]:
+    with duckdb.connect(str(warehouse), read_only=True) as con:
+        return [row[0] for row in con.sql("SELECT note FROM notes ORDER BY rowid").fetchall()]
+
+
+def test_fresh_starts_from_an_empty_warehouse(tmp_path) -> None:
     warehouse = tmp_path / "w.duckdb"
-    warehouse.write_text("old")
-    (tmp_path / "w.duckdb.wal").write_text("old")
+    write(warehouse, "old")
     backfill(date(2025, 1, 1), date(2025, 1, 1), FakeInvoke(), fresh=True, warehouse=warehouse)
-    assert not warehouse.exists()
-    assert not (tmp_path / "w.duckdb.wal").exists()
+    assert notes(warehouse) == ["dbt", "dbt"]  # one snapshot, one final build
 
 
-def test_without_fresh_warehouse_is_kept(tmp_path) -> None:
+def test_without_fresh_the_build_continues_from_the_warehouse(tmp_path) -> None:
     warehouse = tmp_path / "w.duckdb"
-    warehouse.write_text("keep")
+    write(warehouse, "old")
     backfill(date(2025, 1, 1), date(2025, 1, 1), FakeInvoke(), warehouse=warehouse)
-    assert warehouse.read_text() == "keep"
+    assert notes(warehouse) == ["old", "dbt", "dbt"]
 
 
-def test_failure_stops_the_replay(tmp_path) -> None:
+def test_failure_stops_the_replay_and_keeps_the_warehouse(tmp_path) -> None:
     invoke = FakeInvoke(fail_on=2)
+    warehouse = tmp_path / "w.duckdb"
+    write(warehouse, "old")
     with pytest.raises(DbtCommandError):
-        backfill(date(2025, 1, 1), date(2025, 1, 5), invoke, warehouse=tmp_path / "w.duckdb")
+        backfill(date(2025, 1, 1), date(2025, 1, 5), invoke, fresh=True, warehouse=warehouse)
     assert len(invoke.calls) == 2
+    assert notes(warehouse) == ["old"]  # even with --fresh, a failure costs nothing
 
 
 def test_settings_base_args_include_target_path_only_when_set(tmp_path) -> None:
