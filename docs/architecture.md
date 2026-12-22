@@ -2,7 +2,7 @@
 
 The pipeline follows the **medallion architecture**. A generator writes raw change events as Parquet (bronze). dbt cleans them into versioned staging models and business-logic models (silver). It then publishes a star schema with SCD Type 2 history (gold), which a Streamlit dashboard reads. Dagster runs it all as daily-partitioned assets, and GitHub Actions lints, tests and builds it on every push.
 
-Everything runs locally on open-source tools: DuckDB is the warehouse, there are no servers to stand up, and nothing costs money. The section [From laptop to cloud](#from-laptop-to-cloud) maps each piece to its Azure equivalent.
+The whole pipeline runs locally on open-source tools: DuckDB is the warehouse, there are no servers to stand up, and nothing costs money. A [hosted copy of the dashboard](https://quote-to-cash-lakehouse.streamlit.app) reads an export of the results. The section [From laptop to cloud](#from-laptop-to-cloud) maps each piece to its Azure equivalent.
 
 ## End-to-end view
 
@@ -180,7 +180,8 @@ The dashboard reads the `marts` schema only. It never touches bronze, silver or 
 - **Live queries over the star schema.** Filters are bound as query parameters, and the metrics slice the facts by the shared dimensions at read time, the way Power BI does over a star schema.
 - **Short-lived, read-only connections.** DuckDB allows one writer at a time, so each query opens a read-only connection and closes it straight away. The pipeline swaps in a finished file, so a run doesn't lock the dashboard out, and the next query picks up the new build. If something else has locked the file, or the gold tables aren't built, the page says so instead of failing.
 - **Cached results.** Results are cached for five minutes, keyed on the warehouse path, its last-modified time and the filters, so a rebuild shows on the next page load.
-- **Local only.** `.streamlit/config.toml` binds the server to localhost and turns off Streamlit's usage statistics.
+- **Local by default.** `.streamlit/config.toml` binds the server to localhost and turns off Streamlit's usage statistics.
+- **Hosted copy.** The [live dashboard](https://quote-to-cash-lakehouse.streamlit.app) runs on Streamlit Community Cloud from `demo/warehouse.duckdb`, a gold-only export of synthetic data ([how it's set up](running.md#host-the-dashboard)).
 
 ## Testing and CI
 
