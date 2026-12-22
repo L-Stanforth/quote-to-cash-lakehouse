@@ -17,10 +17,11 @@ I work with CPQ and CRM systems day to day, so I built the pipeline I'd want beh
 | **SCD Type 2 and point-in-time joins** | Product and price history from dbt snapshots, joined to the version valid when each quote was raised. [ADR 0002](docs/decisions/0002-snapshot-per-day-scd2.md) |
 | **Idempotent, incremental pipelines** | Daily partitions that replace rather than append, a deterministic generator, and reruns of a day that give identical results. [ADR 0003](docs/decisions/0003-deterministic-replay-generator.md) |
 | **Orchestration** | Dagster software-defined assets with daily partitions, single-run backfills, dbt tests as asset checks, and a schedule. [ADR 0010](docs/decisions/0010-dagster-orchestration.md) |
+| **Write-audit-publish** | Every build is tested in a private copy and swapped in only if it passes. [ADR 0013](docs/decisions/0013-write-audit-publish.md) |
 | **Data quality** | 241 dbt tests, including business rules and SCD2 integrity, proved against a deliberately dirty dataset. [Below](#data-quality-proved-not-assumed) |
-| **Software engineering** | 91 pytest tests, ruff and sqlfluff, a schema contract every bronze batch must match, and GitHub Actions CI that builds the warehouse end to end. |
+| **Software engineering** | 104 pytest tests, ruff and sqlfluff, a schema contract every bronze batch must match, and GitHub Actions CI that builds the warehouse end to end. |
 | **Metrics and BI** | Metric definitions in one tested module, separate from the dashboard. [ADR 0011](docs/decisions/0011-dashboard-metrics.md) |
-| **Documentation** | Twelve architecture decision records, a full [data dictionary](docs/data_dictionary.md) and a [run guide](docs/running.md). |
+| **Documentation** | Thirteen architecture decision records, a full [data dictionary](docs/data_dictionary.md) and a [run guide](docs/running.md). |
 
 ## Architecture
 
@@ -55,11 +56,13 @@ The full picture, including how each piece would move to Azure, is in [docs/arch
 
 **Refusing to skip a day.** If a nightly run fails, the next night must not snapshot over the gap, or that day's changes are lost for good. Before building, the warehouse step confirms the previous day was processed, and if it wasn't, it refuses to start and names the missing day. ([ADR 0010](docs/decisions/0010-dagster-orchestration.md))
 
+**Never showing a build that failed.** The pipeline builds and tests a copy of the warehouse, then swaps it in with one atomic rename. The subtle part is the history: a day only counts as processed once it's published, or the next night would snapshot over a day the live warehouse never got. ([ADR 0013](docs/decisions/0013-write-audit-publish.md))
+
 **Multi-currency revenue that doesn't drift.** Deals are stored in their own currency with the exchange rate fixed when they're created, and converted to GBP in the intermediate layer. Won revenue reconciles to the penny between the opportunity fact and the accepted quote lines. ([ADR 0006](docs/decisions/0006-multi-currency-opportunities.md))
 
 ## Data quality, proved not assumed
 
-The generator has a `--dirty` mode that injects known problems at documented rates: duplicate rows, null foreign keys, late-arriving rows and inconsistent casing. Staging fixes what has one right answer and flags what doesn't ([ADR 0007](docs/decisions/0007-staging-grain-and-fix-vs-flag.md)). On the dirty dataset, the build fails on exactly the four tests it should:
+The generator has a `--dirty` mode that injects known problems at documented rates: duplicate rows, null foreign keys, late-arriving rows and inconsistent casing. Staging fixes what has one right answer and flags what doesn't ([ADR 0007](docs/decisions/0007-staging-grain-and-fix-vs-flag.md)). On the full-year dirty dataset, the build fails on exactly the four tests it should. They check each record's current version, and CI repeats the proof on a shorter range:
 
 | Failing test | Rows | Why it can't be fixed automatically |
 |---|---|---|

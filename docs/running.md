@@ -49,11 +49,11 @@ Rerunning a day replaces its partition, so it never creates duplicates. Quotes s
 uv run q2c-backfill --start 2025-01-01 --end 2025-12-31 --fresh
 ```
 
-`q2c-backfill` is the lightweight path: no UI and no Dagster, and it's what CI uses. Use it rather than a plain `dbt build`. A dbt snapshot only records the data as it is on the day it runs ([ADR 0002](decisions/0002-snapshot-per-day-scd2.md)), so the backfill replays each day in turn, takes that day's snapshot, and then runs one full build and every test as at the last day. `--fresh` deletes the warehouse first, so the snapshots start empty. The full year takes about four minutes.
+`q2c-backfill` is the lightweight path: no UI and no Dagster, and it's what CI uses. Use it rather than a plain `dbt build`. A dbt snapshot only records the data as it is on the day it runs ([ADR 0002](decisions/0002-snapshot-per-day-scd2.md)), so the backfill replays each day in turn, takes that day's snapshot, and then runs one full build and every test as at the last day. `--fresh` starts from an empty warehouse, so the snapshots start empty. The full year takes about four minutes.
+
+The build happens in a copy under `data/build/`, which replaces `data/warehouse.duckdb` only if every test passes ([ADR 0013](decisions/0013-write-audit-publish.md)). If the build fails, the existing warehouse is untouched, even with `--fresh`.
 
 A plain `dbt build` on an empty warehouse fails the two snapshot reconciliation tests, because there's no daily history yet. That's by design.
-
-> **Gotcha:** `--skip-final-build` only takes the daily snapshots. The staging views are then left as at the last replayed day, so the marts won't match the current data. Run the backfill again without the flag, or run `uv run dbt build --project-dir transform --profiles-dir transform`, before you query.
 
 ## Run the pipeline with Dagster
 
@@ -69,9 +69,9 @@ DAGSTER_HOME="$PWD/dagster_home" uv run dagster asset materialize \
   -m q2c.orchestration.definitions --select '*' --partition-range 2025-01-01...2025-12-31
 ```
 
-That takes about seven minutes. It generates the bronze data, replays the snapshots one day at a time, then runs the full build, with every dbt test showing as an asset check.
+That takes about seven minutes. It generates the bronze data, replays the snapshots one day at a time, then runs the full build, with every dbt test showing as an asset check. The warehouse is published as a whole, so Dagster refuses to build only some of its models or to skip the checks. To rebuild one model while developing, run dbt directly.
 
-The daily schedule (`daily_pipeline_schedule`, 02:00 UTC) ships switched off. Turn it on in the UI once the history is backfilled. Snapshots must be taken in date order, and the pipeline enforces it: if a night is missed or fails, the next run refuses to start and names the missing day. Backfill the gap as one range and it catches up.
+The daily schedule (`daily_pipeline_schedule`, 02:00 UTC) ships switched off. Turn it on in the UI once the history is backfilled. Snapshots must be taken in date order, and the pipeline enforces it: if a night is missed or fails, the next run refuses to start and names the missing day. Backfill the gap as one range and it catches up. A day whose dbt tests failed counts as missed, because its build was never published.
 
 DuckDB allows one writer at a time. Every asset that writes to bronze or the warehouse is in the `duckdb_warehouse` pool, which `dagster_home/dagster.yaml` limits to one run, so a scheduled run and a manual backfill can't write at once.
 
@@ -83,7 +83,18 @@ Q2C_BRONZE_PATH=data/bronze-dirty Q2C_WAREHOUSE_PATH=data/warehouse-dirty.duckdb
   uv run q2c-backfill --start 2025-01-01 --end 2025-12-31 --fresh
 ```
 
-This build is meant to fail, on exactly four `not_null` tests: the foreign keys the generator blanked out. The README lists them. dbt skips everything downstream of a failed test, so to see the later layers hold up on dirty data, run `dbt run` and then `dbt test` separately: every intermediate and business-rule test still passes.
+This build is meant to fail, on exactly four `not_null` tests: the foreign keys the generator blanked out. The README lists them. Nothing is published, and the rejected build is kept as `data/build/warehouse-dirty.duckdb`.
+
+dbt skips everything downstream of a failed test. To see the later layers hold up on dirty data, build and test the rejected copy directly. The same four tests fail, and every intermediate and business-rule test passes:
+
+```bash
+export Q2C_BRONZE_PATH=data/bronze-dirty Q2C_WAREHOUSE_PATH=data/build/warehouse-dirty.duckdb
+uv run dbt run --project-dir transform --profiles-dir transform
+uv run dbt test --project-dir transform --profiles-dir transform
+unset Q2C_BRONZE_PATH Q2C_WAREHOUSE_PATH
+```
+
+`pytest` runs a shorter version of this proof.
 
 ## Open the dashboard
 
@@ -91,7 +102,7 @@ This build is meant to fail, on exactly four `not_null` tests: the foreign keys 
 uv run streamlit run dashboard/app.py
 ```
 
-Then open http://localhost:8501. It needs a built warehouse. The server binds to localhost only, and if the warehouse is missing, locked by a pipeline run or not yet built, the page says so.
+Then open http://localhost:8501. It needs a built warehouse. The server binds to localhost only, and if the warehouse is missing, locked or not yet built, the page says so. You can leave it open while the pipeline runs.
 
 ## Run the checks
 
@@ -104,13 +115,13 @@ uv run q2c-backfill --start 2025-01-01 --end 2025-02-28 --fresh
 DAGSTER_HOME="$PWD/dagster_home" uv run dagster definitions validate -m q2c.orchestration.definitions
 ```
 
-These are the same steps CI runs on every push to `main` and every pull request (`.github/workflows/ci.yml`), after generating a 59-day dataset (`--days 59`), long enough for some quotes to use a superseded price. `pytest` takes about a minute, because it includes a short end-to-end Dagster run in temporary folders.
+These are the same steps CI runs on every push to `main` and every pull request (`.github/workflows/ci.yml`), after generating a 59-day dataset (`--days 59`), long enough for some quotes to use a superseded price. `pytest` takes about two minutes, because it includes a dirty-data build and a short end-to-end Dagster run in temporary folders.
 
 ## Common problems
 
 | Symptom | Cause and fix |
 |---|---|
-| `Could not set lock on file` | Another process has the warehouse open for writing, usually a pipeline run. Wait for it to finish. The dashboard shows a "warehouse is locked" message instead. |
+| `Could not set lock on file` | If the file is `*.lock.duckdb`, another pipeline run is already building, so wait for it to finish. Otherwise something is writing to the warehouse directly, such as a `dbt build` or an open DuckDB session. |
 | Snapshot reconciliation tests fail | The warehouse was built with a plain `dbt build`, not replayed day by day. Rebuild with `q2c-backfill --fresh`. |
 | Dagster run fails with "hasn't been processed" | A day was skipped. Backfill from the missing day to the day you want as one range. |
 | Quote models are empty | The dataset is shorter than about 16 days, before the first quote. Generate at least 30 days. |

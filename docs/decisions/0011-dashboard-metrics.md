@@ -49,3 +49,7 @@ DuckDB allows one process to have the file open for writing. A dashboard that ho
 - The dashboard can be briefly unavailable while the pipeline writes. That's acceptable for a nightly batch. In a cloud deployment the readers would query a separate serving copy (e.g. a Fabric SQL endpoint or MotherDuck), which removes the contention.
 - **Price change impact compares only with the immediately previous price.** A product changed twice is measured against its second-to-last price, not its price on 1 January. That's the more useful question ("did this change pay off?"), but it doesn't give total uplift since a baseline.
 - Altair comes with Streamlit, so the charts add no dependency beyond Streamlit itself.
+
+## Addendum (22/12/2026)
+
+The pipeline now builds in a copy and swaps it in, so it no longer locks the dashboard out. The short-lived connections stay, because they're how a reader picks up the new file. See [ADR 0013](0013-write-audit-publish.md).

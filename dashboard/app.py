@@ -38,7 +38,7 @@ st.set_page_config(page_title="Quote-to-cash dashboard", page_icon="📈", layou
 
 
 class WarehouseUnavailable(Exception):
-    """The warehouse is missing, unbuilt or locked by a pipeline run."""
+    """The warehouse is missing, unbuilt or locked by another process."""
 
 
 def _with_connection(warehouse: str, fn, *args):
@@ -50,13 +50,13 @@ def _with_connection(warehouse: str, fn, *args):
             "uv run q2c-backfill --start 2025-01-01 --end 2025-12-31 --fresh\n```"
         )
     try:
-        # Open and close per query: DuckDB lets only one process write, and a
-        # connection held open here would block the nightly pipeline.
+        # Open and close per query: the pipeline publishes by replacing the file
+        # (ADR 0013), and a connection held open here would keep reading the old one.
         with metrics.connect(path) as con:
             return fn(con, *args)
     except duckdb.IOException as error:
         raise WarehouseUnavailable(
-            "The warehouse is locked, probably by a pipeline run. Try again in a minute."
+            "The warehouse is locked, probably by a direct dbt run. Try again in a minute."
         ) from error
     except duckdb.CatalogException as error:
         raise WarehouseUnavailable(

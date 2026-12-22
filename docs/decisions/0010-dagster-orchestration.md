@@ -30,3 +30,7 @@ Dagster (option 3), with:
 - **A failing dbt test leaves that day's rebuilt tables in place.** The dbt build runs in place, so a failed test fails the run but the marts it rebuilt stay visible to the dashboard. The production fix is write-audit-publish: build into a staging schema, test, then swap. It's the next improvement I'd make.
 - Partitions are open-ended, so they extend to today. Running beyond the end of `dim_date`'s spine (`date_spine_end`) would fail the date relationship tests, which is the right failure, but the var must move forward over time.
 - Dagster brings real dependencies (`dagster`, `dagster-dbt`, and the webserver as a dev dependency). That's the price of a UI, lineage and run history, and it's the skill I wanted to show.
+
+## Addendum (22/12/2026)
+
+The snapshot replay no longer needs its own process, because the runner now closes its DuckDB connection after each dbt command. The `--skip-final-build` flag that supported it is gone. A failing dbt test no longer leaves rebuilt tables in place, and a day only counts as processed once its build has passed and been published. See [ADR 0013](0013-write-audit-publish.md).
