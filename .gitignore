@@ -30,6 +30,8 @@ data/*
 !data/.gitkeep
 *.duckdb
 *.duckdb.wal
+# The hosted dashboard's data: synthetic gold tables only (tools/export_demo.py)
+!demo/warehouse.duckdb
 
 # dbt
 transform/target/

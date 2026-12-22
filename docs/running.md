@@ -104,6 +104,20 @@ uv run streamlit run dashboard/app.py
 
 Then open http://localhost:8501. It needs a built warehouse. The server binds to localhost only, and if the warehouse is missing, locked or not yet built, the page says so. You can leave it open while the pipeline runs.
 
+## Host the dashboard
+
+The dashboard can run on [Streamlit Community Cloud](https://docs.streamlit.io/deploy/streamlit-community-cloud) from this repo. It reads `demo/warehouse.duckdb`, a small export of the gold tables, so nothing has to be built there. After a new full build, refresh the export and commit it:
+
+```bash
+uv run python tools/export_demo.py
+```
+
+When creating the app, choose this repo and `main`, set the main file to `dashboard/app.py` and Python to 3.12, and add this line under **Advanced settings → Secrets**. It isn't secret, but Streamlit exposes it to the app as an environment variable:
+
+```toml
+Q2C_WAREHOUSE_PATH = "demo/warehouse.duckdb"
+```
+
 ## Run the checks
 
 ```bash
